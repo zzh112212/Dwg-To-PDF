@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DwgToPdf v4.18 视觉参考（1040×720）</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#EEF1F6;font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+    display:flex;flex-direction:column;align-items:center;padding:20px 0 40px;color:#0F172A}
+  .switcher{display:flex;gap:6px;margin-bottom:12px;align-items:center}
+  .switcher span{font-size:12px;color:#64748B;margin-right:6px}
+  .switcher button{font-family:inherit;font-size:12px;padding:5px 12px;border:1px solid #CBD5E1;
+    background:#fff;color:#1E3A5F;border-radius:6px;cursor:pointer}
+  .switcher button.on{background:#1E3A5F;color:#fff;border-color:#1E3A5F}
+  .note{font-size:11.5px;color:#94A3B8;margin-bottom:14px}
+
+  /* ===== 窗口（客户区精确 1040×720，不含系统标题栏） ===== */
+  .win{width:1040px;height:720px;background:#F5F7FA;border:1px solid #CBD5E1;border-radius:6px;
+    overflow:hidden;display:flex;flex-direction:column;position:relative}
+  .stack{flex:1;min-height:0;display:flex;flex-direction:column;padding:10px 12px 8px}
+  .gap{height:8px;flex:0 0 8px}
+
+  /* 卡片 */
+  .card{background:#fff;border:1px solid #E2E8F0;border-radius:8px;padding:0 10px;position:relative;overflow:hidden}
+  .card>.hd{height:22px;display:flex;align-items:center;gap:6px;position:relative}
+  .card>.hd .bar{width:3px;height:12px;background:#047857;border-radius:1px}
+  .card>.hd .t{font-size:12.7px;font-weight:700;color:#1E3A5F;letter-spacing:.1px}
+  .card>.hd .hint{margin-left:auto;font-size:11.3px;color:#64748B}
+  .c1{height:92px;flex:0 0 92px}
+  .c2{height:62px;flex:0 0 62px}
+  .c3{height:104px;flex:0 0 104px}
+
+  /* 通用控件 */
+  .row{display:flex;align-items:center;gap:6px}
+  .lbl{font-size:12px;color:#0F172A;width:74px;flex:0 0 74px}
+  .input{flex:1;height:28px;border:1px solid #E2E8F0;border-radius:6px;background:#F8FAFC;
+    display:flex;align-items:center;padding:0 8px;font-size:11.5px;color:#475569;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .input.editable{background:#fff;color:#94A3B8}
+  .btn{height:28px;padding:0 12px;border-radius:6px;border:1px solid #CBD5E1;background:#fff;
+    color:#1E3A5F;font-size:12px;font-weight:700;display:inline-flex;align-items:center;
+    justify-content:center;white-space:nowrap;font-family:inherit}
+  .btn.primary{background:#047857;border-color:#047857;color:#fff}
+  .btn.danger{background:#fff;border-color:#FCA5A5;color:#DC2626}
+  .btn.disabled{background:#F1F5F9;border-color:#F1F5F9;color:#94A3B8}
+  .seg{display:flex;height:28px;background:#F1F5F9;border-radius:6px;padding:2px;gap:2px;flex:0 0 auto}
+  .seg i{font-style:normal;display:flex;align-items:center;padding:0 10px;border-radius:4px;
+    font-size:11.5px;color:#475569;white-space:nowrap;line-height:1}
+  .seg i.on{background:#fff;border:1px solid #CBD5E1;color:#1E3A5F;font-weight:700;font-size:11.5px}
+  .chk{display:flex;align-items:center;gap:5px;font-size:11.5px;color:#0F172A;white-space:nowrap}
+  .box{width:13px;height:13px;border:1px solid #94A3B8;border-radius:3px;background:#fff;position:relative;flex:0 0 13px}
+  .box.on{background:#047857;border-color:#047857}
+  .box.on::after{content:"";position:absolute;left:3px;top:0.5px;width:4px;height:7px;
+    border:2px solid #fff;border-top:0;border-left:0;transform:rotate(42deg)}
+
+  /* 卡片3 内部 */
+  .chips{display:flex;gap:4px;height:24px;align-items:center}
+  .chip{flex:1;height:22px;border-radius:6px;background:#F1F5F9;color:#475569;
+    font-size:11.3px;font-weight:700;display:flex;align-items:center;justify-content:center}
+  .chip.done{background:#DBEAFE;color:#1D4ED8}
+  .chip.now{background:#D1FAE5;color:#065F46}
+  .prog{display:flex;align-items:center;gap:8px;height:26px}
+  .track{flex:1;height:8px;background:#E2E8F0;border-radius:4px;overflow:hidden}
+  .fill{height:100%;background:#047857;border-radius:4px;width:0}
+  .pct{width:40px;text-align:right;font-family:Consolas,monospace;font-size:12px;font-weight:700;color:#1E3A5F}
+  .acts{display:flex;align-items:center;gap:8px;height:30px}
+  .acts .right{margin-left:auto;font-size:11.3px;color:#475569;font-family:Consolas,monospace}
+
+  /* 工具条 */
+  .toolbar{height:36px;flex:0 0 36px;display:flex;align-items:center;gap:10px}
+  .search{width:288px;height:28px;border:1px solid #E2E8F0;background:#fff;border-radius:6px;
+    display:flex;align-items:center;gap:6px;padding:0 8px}
+  .search .ic{width:13px;height:13px;border:1.6px solid #94A3B8;border-radius:50%;position:relative;flex:0 0 13px}
+  .search .ic::after{content:"";position:absolute;right:-4px;bottom:-2px;width:6px;height:1.6px;
+    background:#94A3B8;transform:rotate(45deg)}
+  .search span{font-size:11.5px;color:#94A3B8}
+  .match{font-family:Consolas,monospace;font-size:11.5px;color:#475569}
+  .kbds{margin-left:auto;font-size:11.3px;color:#94A3B8}
+
+  /* 列表区 */
+  .list{flex:1;min-height:0;display:flex;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden;background:#fff}
+  .col{flex:1;min-width:0;display:flex;flex-direction:column;border-right:6px solid #F5F7FA}
+  .col:last-child{border-right:0}
+  .col>.h{height:30px;flex:0 0 30px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;
+    display:flex;align-items:center;padding:0 8px;gap:5px}
+  .col>.h .n{font-size:12.7px;font-weight:700;color:#1E3A5F}
+  .col>.h .c{font-family:Consolas,monospace;font-size:11.3px;color:#475569}
+  .col>.h .c.bad{color:#DC2626;font-weight:700}
+  .link{margin-left:auto;font-size:11.3px;color:#2563EB;white-space:nowrap}
+  .col>.th{height:26px;flex:0 0 26px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;
+    display:flex;align-items:center;padding:0 9px;font-size:11.3px;font-weight:700;color:#475569;letter-spacing:.2px}
+  .rows{flex:1;min-height:0;overflow:hidden}
+  .r{height:40px;padding:4px 9px;border-bottom:1px solid #F1F5F9;display:flex;flex-direction:column;justify-content:center}
+  .r .fn{font-size:12px;font-weight:700;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .r .fs{font-size:11px;color:#64748B;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:15px}
+  .r.fail{background:#FEF2F2}
+  .r.fail .fn{color:#7F1D1D}
+  .r.fail .fs{color:#7F1D1D}
+  .r.sel{background:#DBEAFE}
+  .r:nth-child(even){background:#FAFBFC}
+  .r.fail:nth-child(even){background:#FFF7F7}
+
+  /* 空状态 */
+  .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding-bottom:8px}
+  .empty .e1{font-size:12.7px;font-weight:700;color:#475569}
+  .empty .e2{font-size:11.3px;color:#94A3B8}
+
+  /* 日志抽屉条 */
+  .logbar{height:34px;flex:0 0 34px;display:flex;align-items:center;gap:8px;padding:0 10px;
+    background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin-top:0}
+  .logbar .t{font-size:12.7px;font-weight:700;color:#1E3A5F;display:flex;align-items:center;gap:5px}
+  .logbar .tri{width:0;height:0;border-top:5px solid transparent;border-bottom:5px solid transparent;border-left:6px solid #2563EB}
+  .logbar .dot{width:6px;height:6px;border-radius:50%;background:#047857;flex:0 0 6px}
+  .logbar .dot.warn{background:#B45309}
+  .logbar .dot.err{background:#DC2626}
+  .logbar .dot.idle{background:#94A3B8}
+  .logbar .sum{flex:1;min-width:0;font-family:Consolas,monospace;font-size:11.5px;color:#475569;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .logbar .ac{font-size:11.3px;color:#475569;display:flex;align-items:center;gap:5px}
+  .logbar .exp{font-size:11.3px;color:#2563EB}
+
+  /* 状态栏 */
+  .status{height:28px;flex:0 0 28px;background:#1E3A5F;display:flex;align-items:center;padding:0 12px 0 15px;gap:8px;
+    border-left:3px solid #047857}
+  .status .acc{width:3px;height:28px;background:#047857;position:absolute;left:0}
+  .status .sd{width:6px;height:6px;border-radius:50%;background:#94A3B8}
+  .status .sd.run{background:#047857}
+  .status .sd.err{background:#DC2626}
+  .status .tx{font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .status .rt{margin-left:auto;display:flex;gap:12px;align-items:center;font-size:11.5px;color:#CBD5E1}
+  .status .rt b{font-family:Consolas,monospace;font-weight:400;color:#fff}
+</style>
+</head>
+<body>
+
+<div class="switcher">
+  <span>状态：</span>
+  <button data-s="idle" class="on">空闲</button>
+  <button data-s="run">运行中</button>
+  <button data-s="done">完成（有失败）</button>
+</div>
+<div class="note">视觉参考稿 · 客户区 1040×720 · 尺寸与《DwgToPdf-UI-v4.18-设计文档》一致 · 非产品本体，无转换能力</div>
+
+<div class="win">
+  <div class="stack">
+
+    <!-- 卡片1 输入输出 -->
+    <div class="card c1">
+      <div class="hd"><div class="bar"></div><div class="t">输入输出</div><div class="hint">支持拖拽 / Ctrl+V / Ctrl+Z</div></div>
+      <div class="row" style="height:35px">
+        <div class="lbl">待转换文件</div>
+        <div class="input" id="inPath">已添加 123 个 .dwg 文件</div>
+        <button class="btn">添加文件…</button>
+        <button class="btn">添加文件夹…</button>
+      </div>
+      <div class="row" style="height:35px">
+        <div class="lbl">输出文件夹</div>
+        <div class="input">D:\图纸输出</div>
+        <button class="btn">浏览…</button>
+        <button class="btn">打开输出</button>
+      </div>
+    </div>
+    <div class="gap"></div>
+
+    <!-- 卡片2 出图选项（单行） -->
+    <div class="card c2">
+      <div class="hd"><div class="bar"></div><div class="t">出图选项</div><div class="hint">按图纸图框自动排版</div></div>
+      <div class="row" style="height:40px;gap:10px">
+        <div style="font-size:12px;color:#0F172A">边距</div>
+        <div class="seg"><i class="on">有边距</i><i>无边距</i></div>
+        <div style="font-size:12px;color:#0F172A;margin-left:6px">配色</div>
+        <div class="seg"><i class="on">黑白</i><i>彩色</i></div>
+        <div style="font-size:12px;color:#0F172A;margin-left:6px">模式</div>
+        <div class="seg"><i>通用版</i><i class="on">公司版</i></div>
+        <div class="chk" style="margin-left:auto"><div class="box"></div>显示线宽</div>
+        <div class="chk"><div class="box on"></div>质量核查</div>
+        <div class="chk"><div class="box"></div>识别块图框</div>
+      </div>
+    </div>
+    <div class="gap"></div>
+
+    <!-- 卡片3 批次进度 -->
+    <div class="card c3">
+      <div class="hd"><div class="bar"></div><div class="t">批次进度</div><div class="hint" id="elapsed">就绪</div></div>
+      <div class="chips" id="chips">
+        <div class="chip">1 准备</div><div class="chip">2 图框识别</div><div class="chip">3 页面设置</div>
+        <div class="chip">4 出图</div><div class="chip">5 收尾</div>
+      </div>
+      <div class="prog">
+        <div class="track"><div class="fill" id="fill"></div></div>
+        <div class="pct" id="pct">0%</div>
+      </div>
+      <div class="acts">
+        <button class="btn primary" style="width:112px">开始转换</button>
+        <button class="btn danger disabled" style="width:88px" id="btnStop">停止</button>
+        <button class="btn" style="width:96px">清空清单</button>
+        <div class="right" id="phaseCount"></div>
+      </div>
+    </div>
+    <div class="gap"></div>
+
+    <!-- 工具条 -->
+    <div class="toolbar">
+      <div class="search"><div class="ic"></div><span>搜索文件名…</span></div>
+      <div class="match" id="match">共 123 个文件</div>
+      <div class="kbds">Ctrl+F 搜索 · Ctrl+V 粘贴 · 双击定位</div>
+    </div>
+    <div class="gap"></div>
+
+    <!-- 三栏列表 -->
+    <div class="list">
+      <div class="col">
+        <div class="h"><span class="n">待处理</span><span class="c" id="cPend">· 123</span><span class="link">合并待转换</span></div>
+        <div class="th">文件 / 目录</div>
+        <div class="rows" id="rowsP"></div>
+      </div>
+      <div class="col">
+        <div class="h"><span class="n">成功</span><span class="c" id="cOk">· 0</span></div>
+        <div class="th">文件 / 目录</div>
+        <div class="rows" id="rowsS"></div>
+      </div>
+      <div class="col">
+        <div class="h"><span class="n">失败</span><span class="c" id="cBad">· 0</span><span class="link">合并失败文件</span></div>
+        <div class="th">文件 / 失败原因</div>
+        <div class="rows" id="rowsF"></div>
+      </div>
+    </div>
+
+    <!-- 日志抽屉条 -->
+    <div class="gap"></div>
+    <div class="logbar">
+      <div class="t"><div class="tri"></div>日志</div>
+      <div class="dot idle" id="logDot"></div>
+      <div class="sum" id="logSum">开始转换后，引擎日志将实时显示在这里</div>
+      <div class="ac"><div class="box on"></div>自动滚动</div>
+      <div class="exp">展开</div>
+    </div>
+  </div>
+
+  <!-- 状态栏 -->
+  <div class="status">
+    <div class="sd" id="sDot"></div>
+    <div class="tx" id="sTx">就绪：添加 dwg 文件、选择输出文件夹后点击「开始转换」。</div>
+    <div class="rt"><span id="sElapsed">用时 00:00</span><span>v4.18</span></div>
+  </div>
+</div>
+
+<script>
+const P = [
+  ['557_MF-2201.dwg','D:\\图纸\\A区\\配电'],
+  ['557_MF-2202.dwg','D:\\图纸\\A区\\配电'],
+  ['H56E_机柜总装-01.dwg','D:\\图纸\\B区\\机柜'],
+  ['H56E_机柜总装-02.dwg','D:\\图纸\\B区\\机柜'],
+  ['9820-装配总图-Rev.C.dwg','D:\\图纸\\C区\\总装'],
+  ['9820-装配总图-Rev.D.dwg','D:\\图纸\\C区\\总装'],
+  ['HX-301_底座焊接件.dwg','D:\\图纸\\D区\\焊接'],
+  ['HX-302_立柱焊接件.dwg','D:\\图纸\\D区\\焊接'],
+  ['MF-7710_控制箱面板.dwg','D:\\图纸\\E区\\电控'],
+  ['MF-7711_控制箱底座.dwg','D:\\图纸\\E区\\电控']
+];
+const FAILS = [
+  ['557_MF-2202.dwg','原因 · 质量核查不通过：内容流过空（PDF 12.4KB < 阈值 30KB）'],
+  ['H56E_机柜总装-02.dwg','原因 · 图框问题：长宽比 5.4 超出范围 3.0'],
+  ['MF-7710_控制箱面板.dwg','原因 · 无图框数据：未识别到闭合图框或块参照']
+];
+const state = {idle:0, run:0, done:0};
+
+function row(name, sub, cls){
+  return '<div class="r '+(cls||'')+'"><div class="fn">'+name+'</div><div class="fs">'+sub+'</div></div>';
+}
+function pick(from, n){          // 循环取 n 行，模拟长清单滚动区
+  const out=[]; for(let i=0;i<n;i++) out.push(P[(from+i)%P.length]); return out;
+}
+function fillRows(from, n, selAt){
+  return pick(from,n).map(([nm,d],i)=>row(nm,d,i===selAt?'sel':'')).join('');
+}
+const EMPTY_S = '<div class="empty"><div class="e1">暂无成功记录</div><div class="e2">转换完成后显示在这里</div></div>';
+const EMPTY_F = '<div class="empty"><div class="e1">暂无失败记录</div><div class="e2">失败原因会完整显示在行内</div></div>';
+const EMPTY_P = '<div class="empty"><div class="e1">暂无待处理文件</div><div class="e2">拖入 DWG 文件，或点击「添加文件…」</div></div>';
+
+function render(){
+  const s = document.querySelector('.switcher .on').dataset.s;
+  const rowsP = document.getElementById('rowsP'), rowsS = document.getElementById('rowsS'), rowsF = document.getElementById('rowsF');
+  const cP = document.getElementById('cPend'), cO = document.getElementById('cOk'), cB = document.getElementById('cBad');
+  const fill = document.getElementById('fill'), pct = document.getElementById('pct');
+  const chips = document.querySelectorAll('#chips .chip');
+  const dot = document.getElementById('logDot'), sum = document.getElementById('logSum');
+  const sDot = document.getElementById('sDot'), sTx = document.getElementById('sTx'), el = document.getElementById('elapsed');
+  const btnStop = document.getElementById('btnStop'), phaseCount = document.getElementById('phaseCount');
+
+  chips.forEach(c=>c.className='chip');
+  btnStop.className='btn danger disabled'; btnStop.textContent='停止';
+  fill.style.width='0'; pct.textContent='0%'; phaseCount.textContent='';
+  el.textContent='就绪'; dot.className='dot idle'; sDot.className='sd';
+  sum.textContent='开始转换后，引擎日志将实时显示在这里';
+  sTx.textContent='就绪：添加 dwg 文件、选择输出文件夹后点击「开始转换」。';
+  document.getElementById('sElapsed').textContent='用时 00:00';
+
+  if(s==='idle'){
+    rowsP.innerHTML = fillRows(0,6);
+    rowsS.innerHTML = EMPTY_S;
+    rowsF.innerHTML = EMPTY_F;
+    cP.textContent='· 123'; cO.textContent='· 0'; cB.textContent='· 0'; cB.className='c';
+    document.getElementById('match').textContent='共 123 个文件';
+  }
+  if(s==='run'){
+    rowsP.innerHTML = fillRows(4,6);
+    rowsS.innerHTML = fillRows(0,6,1);
+    rowsF.innerHTML = row(FAILS[0][0], FAILS[0][1], 'fail');
+    cP.textContent='· 116'; cO.textContent='· 4'; cB.textContent='· 1'; cB.className='c bad';
+    document.getElementById('match').textContent='待 116 · 成功 4 · 失败 1';
+    fill.style.width='68%'; pct.textContent='68%';
+    chips[0].classList.add('done'); chips[1].classList.add('done'); chips[2].classList.add('done');
+    chips[3].classList.add('now');
+    el.textContent='用时 02:14'; phaseCount.textContent='出图 12/18';
+    btnStop.className='btn danger'; btnStop.textContent='停止';
+    dot.className='dot'; sum.textContent='[出图] 12/18 557_MF-2201.dwg · A3 · accoreconsole -EXPORT';
+    sDot.className='sd run'; sTx.textContent='共 123 张 · 成功 4 · 失败 1 · 正在出图 12/18';
+    document.getElementById('sElapsed').textContent='用时 02:14';
+  }
+  if(s==='done'){
+    rowsP.innerHTML = EMPTY_P;
+    rowsS.innerHTML = fillRows(0,6,1);
+    rowsF.innerHTML = FAILS.map(([n,r])=>row(n,r,'fail')).join('');
+    cP.textContent='· 0'; cO.textContent='· 88'; cB.textContent='· 3'; cB.className='c bad';
+    document.getElementById('match').textContent='共 123 个文件';
+    fill.style.width='100%'; pct.textContent='100%';
+    chips.forEach(c=>c.classList.add('done'));
+    el.textContent='用时 06:41'; phaseCount.textContent='完成 88/123';
+    dot.className='dot err';
+    sum.textContent='==== 已完成：成功 88 张，失败 3 张，总用时 06:41 ====';
+    sDot.className='sd err'; sTx.textContent='已完成：成功 88 张，失败 3 张，总用时 06:41（失败文件已标红）';
+    document.getElementById('sElapsed').textContent='用时 06:41';
+  }
+}
+document.querySelectorAll('.switcher button').forEach(b=>{
+  b.onclick=()=>{document.querySelectorAll('.switcher button').forEach(x=>x.classList.remove('on'));b.classList.add('on');render();};
+});
+render();
+</script>
+</body>
+</html>
