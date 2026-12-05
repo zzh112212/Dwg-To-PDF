@@ -111,10 +111,6 @@ internal sealed partial class MainForm : Form
 
 	private DateTime _runStarted;
 
-	/// <summary>v4.12：是否已经发起过转换。再次点击"开始转换"时置位 → 本轮忽略
-	/// 文件大小阈值与单张转换超时，便于直接补转上一轮退回「待处理」的文件。</summary>
-	private bool _hasRunBefore;
-
 	private readonly System.Diagnostics.Stopwatch _runWatch = new System.Diagnostics.Stopwatch();
 
 	private System.Windows.Forms.Timer _runTimer;
@@ -128,6 +124,11 @@ internal sealed partial class MainForm : Form
 	private int _failCount;
 
 	private int _cancelCount;
+	private int _returnedCount;
+	
+		// v4.18 修订三：上一轮「转换超时退回待处理」的文件；用于判定本轮是否为补转，
+		// 并让待处理行显示超时原因（普通待处理行仍显示源目录）。
+		private readonly HashSet<string> _timeoutReturned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
 	// ================= v3.9：阶段条 + 日志面板 =================
 	// 【v4.18 修订一】阶段由 5 段减为 4 段，删掉「页面设置」独立阶段位。
@@ -297,10 +298,10 @@ internal sealed partial class MainForm : Form
 		// 两行内容由 CellPainting 自绘，单元格内边距在绘制里按 DPI 计算
 		g.DefaultCellStyle.Padding = new Padding(0);
 		g.AlternatingRowsDefaultCellStyle.BackColor = UiTheme.TableAlt;
-		g.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.SurfaceAlt;
-		g.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.ChipText;
-		g.ColumnHeadersDefaultCellStyle.SelectionBackColor = UiTheme.SurfaceAlt;
-		g.ColumnHeadersDefaultCellStyle.SelectionForeColor = UiTheme.ChipText;
+		g.ColumnHeadersDefaultCellStyle.BackColor = UiTheme.TableHeader;
+		g.ColumnHeadersDefaultCellStyle.ForeColor = UiTheme.Text;
+		g.ColumnHeadersDefaultCellStyle.SelectionBackColor = UiTheme.TableHeader;
+		g.ColumnHeadersDefaultCellStyle.SelectionForeColor = UiTheme.Text;
 		g.ColumnHeadersDefaultCellStyle.Font = UiTheme.TableHeaderFont;
 		g.ColumnHeadersDefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleLeft;
 		g.ColumnHeadersDefaultCellStyle.Padding = new Padding(DpiUtil.Scale(8), 0, 6, 0);
@@ -933,6 +934,12 @@ internal sealed partial class MainForm : Form
 			if (!string.IsNullOrEmpty(incomingNote)) return incomingNote;
 			return _noteByPath.TryGetValue(path, out string rev) ? rev : "";
 		}
+		if (st == ItemStatus.Pending && _timeoutReturned.Contains(path))
+		{
+			if (!string.IsNullOrEmpty(incomingNote)) return incomingNote;
+			return _noteByPath.TryGetValue(path, out string tmo) ? tmo : "";
+		}
+		
 		return Path.GetDirectoryName(path) ?? "";
 	}
 
@@ -1117,6 +1124,7 @@ internal sealed partial class MainForm : Form
 		_completed = 0;
 		// v4.6：级联赋值拆开（可读性）
 		_cancelCount = 0;
+		_returnedCount = 0;
 		_failCount = 0;
 		_okCount = 0;
 		_btnStart.Enabled = false;
@@ -1154,6 +1162,8 @@ internal sealed partial class MainForm : Form
 			FlatOutput = settings.PdfFlatOutput,
 			// v4.15：含图片图纸的高清出图 dpi（0=关闭）
 			RasterImageDpi = settings.RasterImageDpi,
+			// v4.18 修订三：矢量质量(E)（对应 AutoCAD PDF 选项 → 质量 → 矢量质量）
+			VectorQualityDpi = settings.VectorQualityDpi,
 			// v4.8：大文件阈值（0=不限制；v4.12 起=超过则退回待转换）
 			MaxDwgSizeBytes = settings.MaxDwgSizeBytes,
 			// v4.12：单张转换超时秒数（0=不限制；超时中止该张并退回待处理）
@@ -1161,11 +1171,10 @@ internal sealed partial class MainForm : Form
 			// v4.17 修订三：PDF 子文件夹名称模板 + 本轮开始时刻（每轮展开一次，例 PDF-09：42：30）
 			PdfFolderTemplate = settings.PdfFolderTemplate,
 			RunStartedAt = _runStarted,
-			// v4.12：非首次运行（用户再次点"开始转换"，通常是补转退回待处理的文件）
-			// → 本轮忽略文件大小与转换时间限制，让这批文件可以转完
-			IgnoreSizeTimeLimits = _hasRunBefore
+			// v4.18 修订三：仅当本轮清单含「上一轮超时退回」的文件时才忽略大小/超时限制，
+			// 让退回件能补转完；不再因同一进程内第二次点开始转换就无条件关闭超时（功能失效主因）。
+			IgnoreSizeTimeLimits = snapshot.Any(f => _timeoutReturned.Contains(f))
 		};
-		_hasRunBefore = true;
 		var profile = new ConvertProfile { Mode = (_segMode.SelectedIndex == 1) ? ConvertMode.Company : ConvertMode.General };
 		_runTimer.Start();
 		StartProgressFlow();
@@ -1231,7 +1240,7 @@ internal sealed partial class MainForm : Form
 				_btnOpenOut.Enabled = true;
 				// v3.9：转换结果不再弹窗，改状态栏 + 阶段条落定 + 日志总结
 				string sum = (_engine.IsCancelled ? "已停止" : "已完成") + "：成功 " + _okCount + " 张，失败 " + _failCount
-					+ ((_cancelCount > 0) ? ("，取消 " + _cancelCount + " 张") : "") + "，总用时 " + FormatElapsed(_runWatch.Elapsed)
+					+ ((_cancelCount > 0) ? ("，取消 " + _cancelCount + " 张") : "") + ((_returnedCount > 0) ? ("，退回 " + _returnedCount + " 张") : "") + "，总用时 " + FormatElapsed(_runWatch.Elapsed)
 					+ (_failCount > 0 ? "（失败文件已在上方列表中标红）" : "");
 				// v4.4：失败原因分类摘要（如"图框问题 2、质量核查不通过 1"）——进弹窗与日志；
 				// 状态栏/阶段行保持单行原文案（Label 多行会撑高布局，v3.9 已固定行高）
@@ -1304,6 +1313,18 @@ internal sealed partial class MainForm : Form
 			if (u.PhaseTotal > 0) UpdatePhaseProgress(u.Phase, u.PhaseIndex, u.PhaseTotal);
 			return;
 		}
+		// v4.18 修订三：超时退回要看得见——显示原因、记入补转集合、计入「退回 N 张」
+		bool isTimeoutReturn = u.Status == ItemStatus.Pending && !string.IsNullOrEmpty(u.Note)
+			&& u.Note.StartsWith("转换超时");
+		if (isTimeoutReturn)
+		{
+			if (_timeoutReturned.Add(u.FileName)) _returnedCount++;
+		}
+		else if (u.Status == ItemStatus.Success || u.Status == ItemStatus.Failed || u.Status == ItemStatus.Cancelled)
+		{
+			_timeoutReturned.Remove(u.FileName);
+		}
+		
 		if (u.Total > 0)
 		{
 			if (u.Status == ItemStatus.Success || u.Status == ItemStatus.Failed || u.Status == ItemStatus.Cancelled)
@@ -1327,7 +1348,7 @@ internal sealed partial class MainForm : Form
 				// v3.9（双进度条）：出图阶段文件完成即阶段进度（驱动阶段进度条 + 总进度）
 				UpdatePhaseProgress(RunPhase.Plot, _completed, u.Total);
 			}
-			_lblStatus.Text = "共 " + u.Total + " 张 · 成功 " + _okCount + "，失败 " + _failCount + ((_cancelCount > 0) ? ("，取消 " + _cancelCount) : "");
+			_lblStatus.Text = "共 " + u.Total + " 张 · 成功 " + _okCount + "，失败 " + _failCount + ((_cancelCount > 0) ? ("，取消 " + _cancelCount) : "") + ((_returnedCount > 0) ? ("，退回 " + _returnedCount) : "");
 			// v4.18：卡片3 右侧显示当前阶段内的 x/y
 			if (_lblPhaseCount != null) _lblPhaseCount.Text = "出图 " + _completed + "/" + u.Total;
 		}
@@ -1443,15 +1464,38 @@ internal sealed partial class MainForm : Form
 	}
 
 	// v4.3：打开设置窗口，编辑后保存到 settings.json 并立即影响下次转换
+	// v4.18 修订五：设置窗口新增「出图样式」页（边距/配色/识别/线宽/质量/块图框），
+	// 这些值原本在主界面快捷栏。保存后必须同步回隐藏载体控件——Start() 直接读它们。
 	private void OpenSettings(object sender, EventArgs e)	{
 		using (var dlg = new SettingsForm(_appSettings ?? new AppSettings()))
 		{
 			if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ResultSettings != null)
 			{
 				_appSettings = dlg.ResultSettings;
+				SyncQuickOptionsFromSettings();
 				_lblStatus.Text = "设置已保存：" + AppSettings.DefaultPath;
 			}
 		}
+	}
+
+	/// <summary>v4.18 修订五：把设置窗口保存的六项出图选项同步回隐藏载体控件。
+	/// 只回填这 6 个字段，不碰窗口位置/输出目录（那些在 SaveUiState 里管）。</summary>
+	private void SyncQuickOptionsFromSettings()
+	{
+		var s = _appSettings;
+		if (s == null) return;
+		try
+		{
+			if (_segMargin != null) _segMargin.SelectedIndex = s.MarginOn ? 0 : 1;
+			if (_segColor != null && s.ColorIndex >= 0 && s.ColorIndex < _segColor.ItemCount)
+				_segColor.SelectedIndex = s.ColorIndex;
+			if (_segMode != null && s.ModeIndex >= 0 && s.ModeIndex < _segMode.ItemCount)
+				_segMode.SelectedIndex = s.ModeIndex;
+			if (_chkLineWeight != null) _chkLineWeight.Checked = s.LineWeight;
+			if (_chkQualityCheck != null) _chkQualityCheck.Checked = s.QualityCheck;
+			if (_chkBlockFrame != null) _chkBlockFrame.Checked = s.BlockFrame;
+		}
+		catch { }
 	}
 
 	private void OpenOutputFolder()
@@ -1479,7 +1523,7 @@ internal sealed partial class MainForm : Form
 
 	/// <summary>v4.17 修订三：在输出根目录下找出最新创建的 PDF 批次子文件夹。
 	/// 排序键 = CreationTimeUtc（并列再用 LastWriteTimeUtc）；无子目录/异常返回 null。
-	/// 只认目录，且按模板前缀优先匹配（模板默认 "PDF-HH:mm:ss" → 前缀 "PDF-"），
+	/// 只认目录，且按模板前缀优先匹配（模板默认 PDF-MM／dd／HH：mm：ss → 前缀 "PDF-"），
 	/// 以免命中用户自建的无关子目录；前缀无匹配时退化为"任意子目录取最新"。</summary>
 	private static string LatestPdfSubFolder(string outputRoot)
 	{

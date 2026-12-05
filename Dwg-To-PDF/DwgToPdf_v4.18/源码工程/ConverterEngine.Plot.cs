@@ -80,6 +80,21 @@ internal sealed partial class ConverterEngine
 			// 用户再次发起转换（IgnoreSizeTimeLimits=true）时忽略该限制。
 			int convTimeoutSec = (print != null && !print.IgnoreSizeTimeLimits) ? print.ConvertTimeoutSeconds : 0;
 			bool timedOut = false;
+			string pdfPath = null;   // v4.18：提到 try 外，异常路径也能清理半成品 PDF
+			// v4.18 修订三：统一的「超时退回」报告——accore 会话超时、COM 出图超时、超时路径异常共用。
+			// 不判失败、不回退 COM；删半成品 PDF、行退回待处理并显示原因、落盘后台日志（原来完全不可见）。
+			void ReportTimeoutReturn()
+			{
+				string note = "转换超时（>" + convTimeoutSec + " 秒），已退回待处理";
+				log.WriteLine("[待转换] " + name + " —— " + note);
+				BgLogger.LogReturned(src ?? files[idx], convTimeoutSec);
+				try { if (!string.IsNullOrEmpty(pdfPath) && File.Exists(pdfPath)) File.Delete(pdfPath); } catch { }
+				progress.Report(new ProgressUpdate
+				{
+					Index = idx, Total = total, FileName = src,
+					Status = ItemStatus.Pending, Phase = RunPhase.Plot, Note = note
+				});
+			}
 			try
 			{
 				src = files[idx];
@@ -89,7 +104,7 @@ internal sealed partial class ConverterEngine
 				string pdfDir = string.IsNullOrEmpty(subDir) ? Path.Combine(outputFolder, _pdfSubFolder) : Path.Combine(outputFolder, _pdfSubFolder, subDir);
 				// v4.5：扁平模式下同名文件用工作名（子目录标识_基名）避免并发出图相互覆盖；
 				// 默认结构模式保持纯基名（各子目录物理隔离无冲突，与旧版输出名一致）
-				string pdfPath = UniquePdfPath(pdfDir, flatOutput ? WorkBaseName(src, name) : name);
+				pdfPath = UniquePdfPath(pdfDir, flatOutput ? WorkBaseName(src, name) : name);
 				progress.Report(new ProgressUpdate
 				{
 					Index = idx,
@@ -169,7 +184,7 @@ internal sealed partial class ConverterEngine
 							if (PrintQuality.UseRasterBoost(box.RasterCount, box.RasterMissingCount, print.RasterImageDpi) && !NoComFallback)
 							{
 								string qWhy;
-								qualityPc3 = RasterPlotterFactory.Ensure(print.RasterImageDpi, out qWhy);
+								qualityPc3 = RasterPlotterFactory.Ensure(print.RasterImageDpi, print.VectorQualityDpi, out qWhy);
 								if (qualityPc3 == null && !_rasterBoostWarned)
 								{
 									_rasterBoostWarned = true;
@@ -177,19 +192,26 @@ internal sealed partial class ConverterEngine
 								}
 							}
 							// v4.16（2026-10-07，"打印发浅"缺口③）：着色打印=光栅模式（Model 布局组码 76≥3）
-							// 的图纸改走 COM —— accore 的 -EXPORT 不认布局组码 70 的 0x80(打印线宽)，
+							// 的图纸原改走 COM —— accore 的 -EXPORT 不认布局组码 70 的 0x80(打印线宽)，
 							// 其产物线条全是 hairline（视觉"发浅"）；COM 通道能同时写 0x80(线宽) 与
 							// 76=0(按显示，防整页光栅)。
+							//
+							// v4.18 修订四（2026-12-05，用户决策：治本优先）：
+							//   撤销 G76≥3 强制走 COM。理由：交互式 AutoCAD 的 COM PlotToFile 会把
+							//   整页高分辨率光栅化，13 张 PISCES 图纸全部 20 秒超时退回、单批 363 秒；
+							//   而 accore 通道的页面设置脚本（PlotSession.cs BuildPageSetupScript）本就
+							//   含「76 有则替换、无则追加 → 置 0」修复，能矢量出图、不发浅、秒级完成。
+							//   代价：accore 不认线宽位 0x80，这批图纸无线宽显示 —— 用户当前设置
+							//   LineWeight=false（显示线宽关闭），实际无损失，故用户确认全走 accore。
+							//   逃生口：环境变量 DWGTOPDF_COM_SHADE=1 可恢复旧行为（G76≥3 走 COM）。
+							bool forceShadeCom = !NoComFallback
+								&& Environment.GetEnvironmentVariable("DWGTOPDF_COM_SHADE") == "1";
 							// 判定用识别阶段回读的 box.G76（Model 布局组码 76=着色打印）。
 							// 阈值取 **≥3** 有实测依据（探针 7807758 逐值扫描 + 52 张语料）：
 							//   76=0 → 矢量 1.9MB / 13,111 描边（与 76=1 **指标完全相同**，含 6.000pt 真实线宽）
 							//   76=2 → 全矢量 9.1MB（非光栅，不判）
 							//   76=3 → 内容流仅 4,346B + 20 块大光栅（整页光栅化）
 							//   76=4 → 整页高分辨率位图
-							// 语料命中：8 张问题图纸 Model=4（8/8 命中）；12 张对照 Model=0（11 张）或 =1（17 号 H77，
-							// 实测 1 与 0 产物指标一致 ⇒ 不该判）；40 张公司模板（H56E）全 0 ⇒ 零误伤。
-							// 此前用 box.ImageCount 判定不可靠：lsp 的 IMG|n 实测**不含 OLE2FRAME**
-							// （7643423 的 img=0 但产物有 9 块图像）。
 							// 真光栅且无缺图的图纸已由上面的 UseRasterBoost 覆盖；缺外部图的图纸
 							// 排除（v4.15：COM 会输出空白页）。
 							if (qualityPc3 != null)
@@ -197,23 +219,26 @@ internal sealed partial class ConverterEngine
 								ok = false;                     // 不跑 accore，直接走下方 COM 分支（带高清 pc3）
 								reason = "含光栅图片：改用 COM 高清出图";
 							}
-							else if (box.G76 >= 3 && !NoComFallback)
+							else if (box.G76 >= 3 && forceShadeCom)
 							{
-								ok = false;                     // 同上：改走下方 COM 分支（标准 pc3）
-								reason = "布局着色打印=" + ShadePlotName(box.G76) + "(组码 76=" + box.G76 + ")：改用 COM 出图（accore 不输出线宽，且易整页光栅→发浅）";
-								// v4.16（用户 2026-10-07 决策：修复范围只覆盖着色打印=光栅模式的图纸，
-								// 不动全局"显示线宽"默认值）——这张图单独强制开线宽，
-								// 免得用户必须手动勾"显示线宽"才有效果。
+								ok = false;                     // 逃生口：改走下方 COM 分支（标准 pc3）
+								reason = "布局着色打印=" + ShadePlotName(box.G76) + "(组码 76=" + box.G76 + ")：按 DWGTOPDF_COM_SHADE=1 改用 COM 出图";
 								forceComLineweight = true;
 								if (!_imageComLogged)
 								{
 									_imageComLogged = true;
-									log.WriteLine("[信息] 布局着色打印=" + ShadePlotName(box.G76) + "(组码 76=" + box.G76 + ")的图纸改用 COM 出图"
-										+ "（accore 的 -EXPORT 不输出线宽，且易整页光栅→发浅）");
+									log.WriteLine("[信息] 布局着色打印=" + ShadePlotName(box.G76) + "(组码 76=" + box.G76 + ")的图纸按 DWGTOPDF_COM_SHADE=1 改用 COM 出图");
 								}
 							}
 							else
 							{
+								// v4.18 修订四：G76≥3 也走 accore（脚本内置 76→0 矢量），不再强制 COM。
+								// 上面的 forceShadeCom（DWGTOPDF_COM_SHADE=1）分支才是旧 COM 行为逃生口。
+								if (box.G76 >= 3 && !_imageComLogged)
+								{
+									_imageComLogged = true;
+									log.WriteLine("[信息] 布局着色打印=" + ShadePlotName(box.G76) + "(组码 76=" + box.G76 + ")的图纸改走 accore 快速出图（76→0 矢量，避免 COM 整页光栅化超时）");
+								}
 								// v4.16（2026-10-07，安全修复）：出图输入统一取 plotDwg（有副本用副本、无副本用源图）。
 							// 注意：**不要**写成无条件 copyPath —— "页面设置内联"（默认）模式下 copies 为空字典，
 							// copyPath 为 null，会把 null 交给 accoreconsole 让每张图都失败并回退 COM。
@@ -250,24 +275,9 @@ internal sealed partial class ConverterEngine
 							}
 						}
 
-					// v4.12：单张转换超时 → 中止该张并退回「待处理」（不判失败、不回退 COM），
-					// 用户可在其他图纸转换完成后再单独处理该批（配合"合并待转换"）。
-					if (timedOut)
-					{
-						log.WriteLine("[待转换] " + name + " —— 转换超时（>" + convTimeoutSec + " 秒），已退回待处理");
-						try { if (File.Exists(pdfPath)) File.Delete(pdfPath); } catch { }
-						progress.Report(new ProgressUpdate
-						{
-							Index = idx,
-							Total = total,
-							FileName = src,
-							Status = ItemStatus.Pending,
-							Phase = RunPhase.Plot,
-							Note = "转换超时（>" + convTimeoutSec + " 秒），已退回待处理"
-						});
-						continue;
-					}
-					if (!ok)
+					// v4.18 修订三：accore 会话超时统一由 ReportTimeoutReturn() 处理（COM 超时见下方）。
+				if (timedOut) { ReportTimeoutReturn(); continue; }
+				if (!ok)
 					{
 						if (_cancelRequested)   // 用户停止：按取消处理，不再回退 COM
 						{
@@ -289,7 +299,7 @@ internal sealed partial class ConverterEngine
 								{
 									_rasterBoostLogged = true;
 									log.WriteLine("[信息] 含光栅图片(IMAGE)图纸改用 COM 高清打印配置（光栅图像质量 "
-										+ print.RasterImageDpi + "dpi）出图；accoreconsole 的 -EXPORT 不认打印质量，故走 COM（更慢但清晰）");
+										+ print.RasterImageDpi + "dpi / 矢量质量 " + PrintQuality.ResolveVectorDpi(print.RasterImageDpi, print.VectorQualityDpi) + "dpi）出图；accoreconsole 的 -EXPORT 不认打印质量，故走 COM（更慢但清晰）");
 								}
 								log.WriteLine("[信息] " + name + " —— 含光栅图片，改用 COM 高清出图");
 							}
@@ -314,7 +324,25 @@ internal sealed partial class ConverterEngine
 								comPrint = print.Clone();
 								comPrint.ShowLineWeight = true;
 							}
-							ok = FallbackComPersistent(ref fallbackConv, src, pdfPath, log, tight, comPrint, comPlotter, comLl, comUr, out reason);
+							bool instanceKilled;
+							ok = FallbackComPersistent(ref fallbackConv, src, pdfPath, log, tight, comPrint, comPlotter, comLl, comUr, convTimeoutSec, out reason, out instanceKilled);
+							if (instanceKilled)
+							{
+								// v4.18 修订四：硬停已结束工具自启实例 → 丢弃该实例引用，
+								// 下一张图会重建（热备池：其余 worker 的实例仍在，可继续接图）。
+								try { fallbackConv.Shutdown(); } catch { }
+								fallbackConv = null;
+								timedOut = true;
+								ReportTimeoutReturn();
+								continue;
+							}
+							// v4.18 修订三（协作式超时兜底）：附加用户实例时不杀进程，返回后按单张累计耗时判定。
+							if (!_cancelRequested && convTimeoutSec > 0 && fileSw.Elapsed.TotalSeconds > convTimeoutSec)
+							{
+								timedOut = true;
+								ReportTimeoutReturn();
+								continue;
+							}
 							// v4.15 安全网：COM 高清出图未成功（含"产出空白页"）→ 回退常规出图通道重试，
 							// 保证"高清功能"绝不导致漏图。实测触发场景：图纸的光栅图片引用了**缺失的外部文件**
 							// 时 COM 打印输出空页（accoreconsole 的 -EXPORT 正常，见手册第26章 十一）。
@@ -411,6 +439,7 @@ internal sealed partial class ConverterEngine
 						progress.Report(new ProgressUpdate { Index = idx, Total = total, FileName = src, Status = ItemStatus.Cancelled, Phase = RunPhase.Plot, Note = "已停止" });
 						AddRecord(new ConvertRecord { Index = idx, DwgPath = src ?? files[idx], Status = ItemStatus.Cancelled, Reason = "已停止", Seconds = fileSw.Elapsed.TotalSeconds });
 					}
+					else if (convTimeoutSec > 0 && fileSw.Elapsed.TotalSeconds >= convTimeoutSec) { ReportTimeoutReturn(); }
 					else
 					{
 						log.WriteLine("[失败] " + name + " —— " + ex.Message);
@@ -438,9 +467,10 @@ internal sealed partial class ConverterEngine
 	/// 全工具同时最多 FallbackMax=4 个 COM 转换（含实例创建）。停止时实例被强杀，
 	/// COM 调用快速抛 RPC 错误失败返回。</summary>
 	private bool FallbackComPersistent(ref CadConverter conv, string dwg, string pdf, LogWriter log, bool tight, PrintOptions print, string plotterOverride,
-		double[] knownLl, double[] knownUr, out string reason)
+		double[] knownLl, double[] knownUr, int timeoutSec, out string reason, out bool instanceKilled)
 	{
 		reason = "";
+		instanceKilled = false;
 		bool gateEntered = false;
 		try
 		{
@@ -453,12 +483,42 @@ internal sealed partial class ConverterEngine
 			if (_cancelRequested) { reason = "已停止"; return false; }
 			OleMsgFilter.Install();
 			if (conv == null) conv = new CadConverter();
-			CadResult r = conv.Convert(dwg, pdf,
-				// v4.15：把 COM 分段计时写进日志（含图片图纸走 COM 高清出图，需要能看出慢在哪）
-				msg => { try { log?.WriteLine("[COM] " + System.IO.Path.GetFileName(dwg) + " " + msg); } catch { } },
-				tight, print,
-				string.IsNullOrEmpty(plotterOverride) ? PrintQuality.StandardPlotterName : plotterOverride,
-				knownLl, knownUr);
+			var c = conv;   // ref 参数不能在 lambda 中捕获，取局部变量
+
+			CadResult r;
+			if (timeoutSec > 0 && c.OwnsInstance)
+			{
+				// v4.18 修订四（2026-12-05，用户决策：超时硬停 + 只对工具自启实例）：
+				//   COM 的 PlotToFile 是同步阻塞调用，协作式超时（返回后判定）无法中止正在光栅化的图纸。
+				//   把转换投递到线程池，主线程按 timeoutSec 等待；超时则结束该 worker 自启的 acad 实例
+				//   （校验 PID 归属 + 进程名，绝不碰用户实例），阻塞中的 COM 调用随之抛 RPC 错误返回。
+				//   附加到用户实例（OwnsInstance=false）时不走此路径，保持协作式，绝不误杀用户 AutoCAD。
+				var task = System.Threading.Tasks.Task.Run(() => c.Convert(dwg, pdf,
+					msg => { try { log?.WriteLine("[COM] " + System.IO.Path.GetFileName(dwg) + " " + msg); } catch { } },
+					tight, print,
+					string.IsNullOrEmpty(plotterOverride) ? PrintQuality.StandardPlotterName : plotterOverride,
+					knownLl, knownUr));
+				if (!task.Wait(timeoutSec * 1000))
+				{
+					int killed = c.KillOwnedInstanceOnTimeout();
+					instanceKilled = killed > 0;
+					// 即便 Kill 返回 0（进程已退出），也按超时处理：丢弃本次调用结果。
+					reason = "转换超时（>" + timeoutSec + " 秒），已中止当前图纸"
+						+ (instanceKilled ? "（已结束工具自启实例）" : "");
+					log?.WriteLine("[警告] " + System.IO.Path.GetFileName(dwg) + " —— " + reason);
+					try { task.Wait(5000); } catch { }   // 给被杀实例的 COM 调用一点收尾时间，避免残留线程
+					return false;
+				}
+				r = task.Result;
+			}
+			else
+			{
+				r = c.Convert(dwg, pdf,
+					msg => { try { log?.WriteLine("[COM] " + System.IO.Path.GetFileName(dwg) + " " + msg); } catch { } },
+					tight, print,
+					string.IsNullOrEmpty(plotterOverride) ? PrintQuality.StandardPlotterName : plotterOverride,
+					knownLl, knownUr);
+			}
 			if (r.Ok) { reason = ""; return true; }
 			reason = r.Message ?? "COM 转换失败";
 			return false;
@@ -569,6 +629,8 @@ internal sealed partial class ConverterEngine
 				}
 				string text = null;
 				string fileNameWithoutExtension3 = null;
+				var fileSw = System.Diagnostics.Stopwatch.StartNew();
+				int convTimeoutSec = (print != null && !print.IgnoreSizeTimeLimits) ? print.ConvertTimeoutSeconds : 0;
 				try
 				{
 					text = files[item2];
@@ -591,6 +653,16 @@ internal sealed partial class ConverterEngine
 					CadResult cadResult = cadConverter.Convert(text, pdfPath, delegate
 					{
 					}, tight, print, PrintQuality.StandardPlotterName);
+					// v4.18 修订三：整批 COM 直出通道同样纳入协作式超时（不中断 AutoCAD，返回后按累计耗时判定）
+					if (!_cancelRequested && convTimeoutSec > 0 && fileSw.Elapsed.TotalSeconds > convTimeoutSec)
+					{
+						string note = "转换超时（>" + convTimeoutSec + " 秒），已退回待处理";
+						log.WriteLine("[待转换] " + fileNameWithoutExtension3 + " —— " + note);
+						BgLogger.LogReturned(text, convTimeoutSec);
+						try { if (File.Exists(pdfPath)) File.Delete(pdfPath); } catch { }
+						progress.Report(new ProgressUpdate { Index = item2, Total = total, FileName = text, Status = ItemStatus.Pending, Phase = RunPhase.Plot, Note = note });
+						continue;
+					}
 					if (cadResult.Ok)
 					{
 						Interlocked.Increment(ref stat[0]);

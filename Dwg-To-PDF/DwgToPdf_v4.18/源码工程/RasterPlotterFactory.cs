@@ -24,8 +24,13 @@ namespace DwgToPdf.Batch;
 ///   **两个长度字段必须与本次压缩结果一致**——否则 AutoCAD 静默忽略整个文件
 ///   （这正是"手工改 pc3 无效"的原因）。
 ///
-/// 幂等与容错：目标已存在且矢量/光栅都等于目标 dpi → 直接返回；模板缺失/解析失败/写盘失败
-/// → 返回 false + reason，调用方回退常规出图（accoreconsole 标准通道，不影响出图流程）。</summary>
+/// v4.18：矢量质量(E) 可独立设定——不再沿用"仅当目标 dpi 超过模板矢量质量才同步提高"的旧逻辑，
+///   四个矢量键（phys_resolution_x/y、effective_resolution_x/y）始终写 effectiveVector，
+///   由 PrintQuality.ResolveVectorDpi 守「光栅质量不能超过矢量质量」约束；pc3 名与 _done/_failed
+///   缓存键同时含光栅/矢量两个 dpi，改矢量设置后不会命中旧缓存。
+/// 幂等与容错：目标已存在且光栅=目标光栅、矢量=有效矢量（两者都匹配）→ 直接返回；
+///   模板缺失/解析失败/写盘失败 → 返回 false + reason，调用方回退常规出图
+///   （accoreconsole 标准通道，不影响出图流程）。</summary>
 internal static class RasterPlotterFactory
 {
     /// <summary>内置高清模板 pc3 文件名（AutoCAD 自带 High Quality Print，仅作生成模板；
@@ -39,13 +44,14 @@ internal static class RasterPlotterFactory
     private static readonly HashSet<string> _done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, string> _failed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>确保 DwgToPdf_Quality&lt;dpi&gt;.pc3 可用（在全部找到的 AutoCAD Plotters 目录里生成）。
+    /// <summary>确保 DwgToPdf_Quality_R&lt;光栅&gt;_V&lt;矢量&gt;.pc3 可用（在全部找到的 AutoCAD Plotters 目录里生成）。
+    /// v4.18：pc3 名与 _done/_failed 缓存键同时含光栅/矢量两个 dpi，改矢量设置后不会命中旧缓存。
     /// 返回生成的设备名（失败返回 null，reason 给出原因）。线程安全；同一进程内只做一次。</summary>
-    public static string Ensure(int dpi, out string reason)
+    public static string Ensure(int rasterDpi, int vectorDpi, out string reason)
     {
         reason = "";
-        if (dpi <= 0) { reason = "未开启高清出图"; return null; }
-        string name = PrintQuality.QualityPlotterName(dpi);
+        if (rasterDpi <= 0) { reason = "未开启高清出图"; return null; }
+        string name = PrintQuality.QualityPlotterName(rasterDpi, vectorDpi);
         lock (_lock)
         {
             if (_done.Contains(name)) return name;
@@ -67,7 +73,7 @@ internal static class RasterPlotterFactory
                     if (!File.Exists(tpl)) { lastErr = "缺少模板 " + tpl; continue; }
                     string target = Path.Combine(dir, name);
                     string err;
-                    if (WriteIfNeeded(tpl, target, dpi, out err)) okAny = true;
+                    if (WriteIfNeeded(tpl, target, rasterDpi, vectorDpi, out err)) okAny = true;
                     else lastErr = err;
                 }
                 if (!okAny)
@@ -141,21 +147,29 @@ internal static class RasterPlotterFactory
         return found;
     }
 
-    /// <summary>模板 → 目标（幂等）。目标已存在且矢量/光栅质量都是目标 dpi 时直接 true。</summary>
-    internal static bool WriteIfNeeded(string templatePath, string targetPath, int dpi, out string reason)
+    /// <summary>模板 → 目标（幂等）。目标已存在且光栅=目标光栅、矢量=有效矢量（两者都匹配）时直接 true。</summary>
+    internal static bool WriteIfNeeded(string templatePath, string targetPath, int rasterDpi, int vectorDpi, out string reason)
     {
         reason = "";
         try
         {
+            // v4.18：矢量质量的有效值（守「光栅 ≤ 矢量」），幂等判据按它比对
+            int effectiveVector = PrintQuality.ResolveVectorDpi(rasterDpi, vectorDpi);
             if (File.Exists(targetPath))
             {
-                int cur;
-                if (TryReadQualityDpi(targetPath, out cur) && cur == dpi && TryReadViewNewFileOff(targetPath)) return true;
+                int curRaster, curVector;
+                // v4.18：必须同时校验光栅与矢量——只校验光栅会让改了矢量设置后的旧 pc3 被误判为已就绪
+                if (TryReadQualityDpi(targetPath, out curRaster) && curRaster == rasterDpi
+                    && TryReadVectorDpi(targetPath, out curVector) && curVector == effectiveVector
+                    && TryReadViewNewFileOff(targetPath)) return true;
             }
             string text = ReadPlainText(templatePath, out reason);
             if (text == null) return false;
-            string patched = PatchQuality(text, dpi, out reason);
+            string patched = PatchQuality(text, rasterDpi, vectorDpi, out reason);
             if (patched == null) return false;
+            // v4.18：PatchQuality 可能因模板驱动差异只写光栅并在 reason 留提示；
+            // 下面 BuildContainer 会重置 reason，故先把提示存下、成功返回时回写，避免提示被吞。
+            string patchNote = reason;
             byte[] bytes = BuildContainer(patched, templatePath, out reason);
             if (bytes == null) return false;
             try { Directory.CreateDirectory(Path.GetDirectoryName(targetPath)); } catch { }
@@ -163,6 +177,8 @@ internal static class RasterPlotterFactory
             File.WriteAllBytes(tmp, bytes);
             if (File.Exists(targetPath)) File.Delete(targetPath);
             File.Move(tmp, targetPath);
+            // v4.18：把 PatchQuality 的"矢量键缺失"提示回写到 reason（成功路径也保留提示）
+            if (!string.IsNullOrEmpty(patchNote) && string.IsNullOrEmpty(reason)) reason = patchNote;
             return true;
         }
         catch (Exception ex)
@@ -281,12 +297,13 @@ internal static class RasterPlotterFactory
         return (b << 16) | a;
     }
 
-    /// <summary>把"光栅图像质量"（Raster_Limit / Monochrome_Raster_Limit）改成目标 dpi；
-    /// 仅当目标 dpi 超过模板的矢量质量（2400）时才同步提高矢量质量
-    /// —— AKN：光栅质量不能超过矢量质量。
-    /// 实测（本机 2026-09-15，见手册第26章）：光栅 2400 与 4800 的 PDF 内图片像素**完全相同**
-    /// （2931×1886 ≈161dpi），而 4800 只让矢量更细、出图明显更慢，故不需要抬矢量。</summary>
-    internal static string PatchQuality(string text, int dpi, out string reason)
+    /// <summary>v4.18：把"光栅图像质量"（Raster_Limit / Monochrome_Raster_Limit）改成 rasterDpi，
+    /// 并把四个矢量质量键（phys_resolution_x/y、effective_resolution_x/y）**始终**写成
+    /// effectiveVector = PrintQuality.ResolveVectorDpi(rasterDpi, vectorDpi)——矢量质量(E) 可独立设定，
+    /// 同时守 AutoCAD「光栅质量不能超过矢量质量」约束；**不再沿用**旧版
+    /// "仅当目标 dpi 超过模板矢量质量才同步提高矢量质量"的逻辑。
+    /// 矢量键一个都没找到时不判失败（模板驱动版本差异），只写光栅，并在 reason 里留提示。</summary>
+    internal static string PatchQuality(string text, int rasterDpi, int vectorDpi, out string reason)
     {
         reason = "";
         int hits = 0;
@@ -295,20 +312,21 @@ internal static class RasterPlotterFactory
         foreach (var key in new[] { "Raster_Limit", "Monochrome_Raster_Limit" })
         {
             var re = new Regex("(name=\"" + key + "\\s*\\r?\\n\\s*value=)(\\d+)");
-            if (re.IsMatch(text)) { text = re.Replace(text, "${1}" + dpi, 1); hits++; }
+            if (re.IsMatch(text)) { text = re.Replace(text, "${1}" + rasterDpi, 1); hits++; }
         }
         if (hits == 0) { reason = "pc3 中未找到光栅质量字段（驱动版本可能不同）"; return null; }
-        // 矢量质量：仅在目标 dpi 高于模板现值时提高（保持"光栅 ≤ 矢量"）
+        // v4.18：矢量质量(E) 独立设定——四个矢量键始终写 effectiveVector，
+        // 不再沿用旧版"仅当 cur<dpi 才抬"的逻辑；effectiveVector 由 ResolveVectorDpi 守「光栅 ≤ 矢量」。
+        int effectiveVector = PrintQuality.ResolveVectorDpi(rasterDpi, vectorDpi);
+        int vectorHits = 0;
         foreach (var key in new[] { "phys_resolution_x", "phys_resolution_y", "effective_resolution_x", "effective_resolution_y" })
         {
             var re = new Regex("(" + key + "=)([0-9.]+)");
-            var m = re.Match(text);
-            if (!m.Success) continue;
-            double cur;
-            if (double.TryParse(m.Groups[2].Value, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out cur) && cur < dpi)
-                text = re.Replace(text, "${1}" + dpi + ".0", 1);
+            if (re.IsMatch(text)) { text = re.Replace(text, "${1}" + effectiveVector + ".0", 1); vectorHits++; }
         }
+        // 矢量键一个都没找到不判失败（模板驱动版本差异）：只写光栅即可，但 reason 里留提示。
+        if (vectorHits == 0)
+            reason = "pc3 中未找到矢量质量字段（模板驱动版本可能不同），已仅按光栅质量出图";
         // v4.15：关闭"出图后用系统默认程序打开产出文件"。
         // 实测（2026-09-17，受控复现）：模板里自定义属性 #4 `name="View_New_File` value=TRUE，
         // AutoCAD 每次 COM 打印完成会用默认程序 ShellExecute 打开 PDF（本机默认=Edge，
@@ -343,5 +361,24 @@ internal static class RasterPlotterFactory
         var m = Regex.Match(text, "name=\"Raster_Limit\\s*\\r?\\n\\s*value=(\\d+)");
         if (!m.Success) return false;
         return int.TryParse(m.Groups[1].Value, out dpi);
+    }
+
+    /// <summary>v4.18：读出现有 pc3 的矢量质量（幂等判据用，与光栅分开读）。
+    /// 优先 effective_resolution_x，缺失时回落 phys_resolution_x（模板驱动版本差异）。
+    /// 值形如 2400.0，取整数部分与 effectiveVector 比较。</summary>
+    internal static bool TryReadVectorDpi(string path, out int vectorDpi)
+    {
+        vectorDpi = -1;
+        string err;
+        string text = ReadPlainText(path, out err);
+        if (text == null) return false;
+        var mv = Regex.Match(text, "effective_resolution_x=([0-9.]+)");
+        if (!mv.Success) mv = Regex.Match(text, "phys_resolution_x=([0-9.]+)");
+        if (!mv.Success) return false;
+        double d;
+        if (!double.TryParse(mv.Groups[1].Value, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out d)) return false;
+        vectorDpi = (int)d;
+        return true;
     }
 }

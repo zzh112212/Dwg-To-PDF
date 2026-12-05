@@ -1,9 +1,16 @@
-自测试工程（v4.17 修订四）
+自测试工程（v4.18 修订三）
 ================================
+
+v4.18 修订三（2026-11-12）：默认断言集 **119 条全 PASS**（v4.18 基线
+110 条 + 本轮新增 9 条：6 条配置/缓存键断言 + 3 条 pc3 质量键写入断言）。
+主工程 + SelfTest 编译均 0 警告 0 错误。
+新增「超时退回」链路回归能力（用法见文末「超时退回回归」小节）：
+  DWGTOPDF_TIMEOUT_EXPECT=1 配合 DWGTOPDF_TIMEOUT_SEC=<秒>
+  → 期望 0 PDF、全部退回待处理，断言 PASS。
 
 v4.17 修订四：删除旧 HQ 断言与 --hq-smoke；新增 --selfcheck（真实环境自检）
 与环境指纹纯函数断言；--probe-hq-media 更名为 --probe-raster-media。
-默认断言集 **106 条全 PASS**（本版实测；旧文档记 108 属旧口径）。
+默认断言集 **106 条全 PASS**（v4.17 修订四当时实测；旧文档记 108 属旧口径）。
 
 v4.17 修订三：新增 --dirp / --dirs 两个目录回归模式（分别验证：PDF 子文件夹同名
 自动追加 -2；已成功的图纸默认跳过、旧 PDF 零改动）。相关规则本体
@@ -124,3 +131,27 @@ v4.12 环境变量钩子（可复现验证）
 - v3.9 提示：--dc 冒烟偶发 DirectoryNotFoundException 属已知环境抖动
   （经验手册 8.4：后台残留 AutoCAD 进程争用临时目录）；复跑稳定 PASS
   即非代码回归。复跑前先清残留进程（PowerShell Stop-Process）。
+
+================================
+超时退回回归（v4.18 修订三新增）
+================================
+  DWGTOPDF_TIMEOUT_SEC=<秒>     注入单张转换超时阈值（原有钩子，本轮把计时
+                                扩展到 AutoCAD 打印 / COM 出图通道）
+  DWGTOPDF_TIMEOUT_EXPECT=1     声明"本轮就是要触发超时退回"：断言改为期望
+                                0 个 PDF、图纸全部退回「待处理」；不设时仍按
+                                正常"PDF 数 == 输入数"口径判定
+  两者需配合：只设 SEC 不设 EXPECT，--dir 的"PDF 数 == 输入数"断言会因
+  退回而 FAIL（属预期，见【经验要点】）；设 EXPECT=1 则把该场景变成 PASS 断言。
+
+用法（PowerShell；务必在纯 ASCII 路径下跑，中文路径会触发
+accoreconsole 退出码=76，见 GEN-WIN-019/021，不是本轮回归）：
+  $env:DWGTOPDF_TIMEOUT_SEC="1"
+  $env:DWGTOPDF_TIMEOUT_EXPECT="1"
+  & SelfTest.exe --dir <输入目录> <输出目录>
+  Remove-Item Env:DWGTOPDF_TIMEOUT_SEC
+  Remove-Item Env:DWGTOPDF_TIMEOUT_EXPECT
+预期（AutoCAD 2021 真机，本轮均 PASS）：
+  · accore 通道（H47 图）：1 秒超时 → 0 PDF、全部退回、断言 PASS；
+  · COM 通道（PISCES 图）：1 秒超时 → 0 PDF、后台日志落盘、断言 PASS；
+  · 不设超时（或阈值足够大）正常转换：H47 1/1、PISCES 2/2，PDF 正常产出。
+  默认断言集 119 条全 PASS。

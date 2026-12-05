@@ -100,6 +100,13 @@ internal static class BgLogger
 		Line((status == "F") ? "失败" : "信息", status + "  " + file + text);
 	}
 
+	/// <summary>v4.18 修订三：单张转换超时退回「待处理」落盘记录。
+	/// 此前退回只写界面日志（默认不落盘），后台日志里查不到，用户无法确认功能是否生效。</summary>
+	public static void LogReturned(string file, int limitSec)
+	{
+		Warn("退回待处理  " + file + " —— 转换超过 " + limitSec + " 秒（不判失败，可再次点开始转换补转）");
+	}
+
 	public static string DetectEnvironment()
 	{
 		StringBuilder stringBuilder = new StringBuilder();

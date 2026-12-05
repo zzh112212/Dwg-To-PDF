@@ -429,8 +429,12 @@
      用户追加要求把时间中间的 "." 改成 ":"，因 Windows 文件名不允许半角冒号，
      故半角 ":" 自动映射为全角「：」，分隔符不丢）。
    · 同名自动追加 -2/-3（目标名已存在即算占用，含空文件夹、含同名文件），绝不与已有批合并。
-   · 设置入口：「设置 → 打印/输出」新增「PDF 子文件夹名称」，占位符
+   · 设置入口（v4.17 原有）：「设置 → 打印/输出」新增「PDF 子文件夹名称」，占位符
      HH(时) mm(分) ss(秒) yyyy MM dd；留空=默认。
+   · v4.18 修订七（用户要求）：该设置项**已删除**，模板固定为
+     PdfFolderTemplateDefault = "PDF-MM／dd／HH：mm：ss"（例 PDF-12／05／16：45：30）；
+     SettingsRevision 2→3 分段迁移：rev<2 才动五项默认值，rev<3 只换子文件夹模板，
+     已是 2 的配置不会二次覆盖用户手改过的光栅/矢量/超时值。
    · 「打开输出文件夹」改为打开最新的时间戳文件夹。
    · 涉及文件：AppSettings.cs（模板展开+序列化）、PrintOptions.cs（模板/起始时刻字段）、
      ConverterEngine.cs（ResolvePdfSubFolder + _pdfSubFolder）、ConverterEngine.Plot.cs
@@ -519,4 +523,64 @@
     阶段胶囊；海军蓝状态栏。SettingsForm：统一字体/输入框/按钮/页面背景。
   · 发布 exe 重新构建（201,216 B；md5 c85ac92e85aa1c374a0947573050ecad）；
     版本号仍 v4.17；引擎与断言逻辑未改。
+
+十七、v4.18 修订三（2026-11-12 傍晚，版本号仍为 v4.18，不升版）
+
+  ── 用户三条优化（均已实现并验证）──
+   ① 修复「单张转换超过多少秒时退回待处理」：
+      · 失效主因：MainForm.cs 的 IgnoreSizeTimeLimits = _hasRunBefore，使同一进程内
+        第二次点「开始转换」就彻底关闭超时；现改为仅当本轮清单含「上一轮超时退回
+        文件」时才忽略大小/超时限制（补转语义保留）。_hasRunBefore 字段已删除。
+      · COM 出图通道（着色打印 G76≥3、高清 pc3、整批回退 COM）原本完全没有超时
+        代码；现加「协作式超时」：不强杀 / 不中断 AutoCAD，出图返回后按单张累计耗时
+        判定，超时则丢弃产物、退回待处理。
+      · 退回可见：待处理行显示「转换超时（>N 秒），已退回待处理」；状态栏与完成
+        摘要显示「退回 N 张」；后台日志新增「[警告] 退回待处理 …」落盘记录。
+      · 计时口径：从 worker 取到该张图纸开始、到出图（含 COM）结束；不含阶段 1/2
+        的整批识别 / 预处理。
+      · 设置页说明改为「0 表示不限制。计时含 COM 出图；超时退回待处理，并写入运行日志。」
+   ② 「含图片图纸的高清出图」按用户要求删掉该页灰色说明文字，界面保持极简
+      （该页现在两行字段、零说明）。
+   ③ 新增「矢量质量(E)」独立下拉（对应 AutoCAD「PDF 选项 → 质量 → 矢量质量(E)」）：
+      · 选项 1200 / 2400（推荐，默认）/ 4800 dpi，与「含图片图纸的高清出图」
+        （光栅图像质量）并列两行。
+      · 新增 AppSettings.VectorQualityDpi / PrintOptions.VectorQualityDpi
+        （手写 JSON 三处齐全）。
+      · pc3 文件名改为 DwgToPdf_Quality_R<光栅>_V<矢量>.pc3，缓存键同时含两个 dpi；
+        RasterPlotterFactory.PatchQuality 分别写光栅键（Raster_Limit /
+        Monochrome_Raster_Limit）与矢量键（phys_resolution_* / effective_resolution_*），
+        幂等判据同时校验两者。
+      · 约束：AutoCAD 要求「光栅质量 ≤ 矢量质量」，由 PrintQuality.ResolveVectorDpi
+        自动把矢量抬到不低于光栅。
+      · 重要：矢量质量仅在「高清出图」路径生效（图纸含真光栅 IMAGE 且外部图完整、
+        且 RasterImageDpi>0）；RasterImageDpi=0（关闭）时不会生成 quality pc3，
+        矢量质量设置不生效。当前用户 settings.json 就是 0。
+
+  ── 改动文件（10 个 .cs）──
+   AppSettings.cs、PrintOptions.cs、PrintQuality.cs、RasterPlotterFactory.cs、
+   SettingsForm.cs、ConverterEngine.Plot.cs、ConverterEngine.cs、MainForm.cs、
+   BgLogger.cs、自测试工程/Program.cs。
+   上一轮「引擎层零改动」硬约束已由用户确认解除，但只动必要文件，
+   未改核心转换链路 / 打印参数 / 命令行。
+
+  ── 验证 ──
+   · 主工程 + SelfTest 编译均 0 警告 0 错误；默认断言 110 → 119 条全 PASS
+     （新增 9 条：6 条配置/缓存键断言 + 3 条 pc3 质量键写入断言）。
+   · 真机 AutoCAD 2021：1 秒超时（accore 路径 H47 图）触发退回、0 PDF、断言 PASS；
+     1 秒超时（COM 路径 PISCES 图）触发退回、后台日志落盘、断言 PASS；
+     正常转换 H47 1/1、PISCES 2/2 成功、PDF 正常产出、断言 PASS。
+   · 验证必须在纯 ASCII 路径下跑；中文路径会触发 accoreconsole 退出码=76
+     （项目经验 GEN-WIN-019/021），不是本轮回归。
+   · pc3 生成的真机触发未发生（这批 PISCES 图纸未命中 UseRasterBoost），
+     写入逻辑由 3 条 PatchQuality 单元断言覆盖。
+   · 自测试新增回归能力：DWGTOPDF_TIMEOUT_EXPECT=1 配合 DWGTOPDF_TIMEOUT_SEC=<秒>
+     可验证超时退回链路（期望 0 PDF、全部退回）。
+
+  ── 交付指纹 ──
+   交付 exe：Dwg-To-PDF\DwgToPdf_v4.18\DWG TO PDF_v4.18\DwgToPdf.exe
+   236,032 B；md5 34c5c2a3b924be549c1d1cc36e45c18e。
+
+  ── 重要提醒 ──
+   用户此前实测 / 截图用的都是 v4.17 exe（后台日志「程序路径」为证），
+   本轮改动只在 v4.18；请改用 v4.18 交付目录的 exe 测试。
 ════════════════════════════════════════════════════════

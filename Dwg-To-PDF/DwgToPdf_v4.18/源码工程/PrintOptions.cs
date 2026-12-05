@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 
 namespace DwgToPdf.Batch;
 
@@ -33,15 +33,23 @@ internal sealed class PrintOptions
     /// 来自 settings.json 的「设置」窗口输入。空表示不追加。</summary>
     public System.Collections.Generic.List<string> ExtraBlockNames { get; set; } = new System.Collections.Generic.List<string>();
 
-    /// <summary>v4.3：质量审查 PDF 最小文件大小（字节）。来自 settings.json，默认 10KB。
+    /// <summary>v4.3：质量审查 PDF 最小文件大小（字节）。来自 settings.json，默认 5KB
+    /// （v4.18 修订六：10KB → 5KB，5KB 以下判不合格）。
     /// PdfContentCheck 用此项替代之前的纸型估算硬编码。</summary>
-    public int QualityMinFileSizeBytes { get; set; } = 10 * 1024;
+    public int QualityMinFileSizeBytes { get; set; } = 5 * 1024;
 
     /// <summary>v4.15：含图片/嵌入对象图纸的高清出图 dpi（只调"光栅图像质量"）。
     /// 0=关闭；1200/2400/4800=用 RasterPlotterFactory 生成的 DwgToPdf_Quality&lt;dpi&gt;.pc3，
     /// 且这类图纸改走 COM（打印）路径——accoreconsole 的 -EXPORT 不认设备/质量。
-    /// 默认 2400（实测 2400 与 4800 的图片像素完全相同，2400 更快）。</summary>
-    public int RasterImageDpi { get; set; } = 2400;
+    /// v4.18 修订六：默认由 2400 改为 0（关闭），由 AppSettings.RasterImageDpi 注入。</summary>
+    public int RasterImageDpi { get; set; } = 0;
+
+    /// <summary>v4.18：矢量质量(E) dpi。对应 AutoCAD「PDF 选项 → 质量 → 矢量质量(E)」，
+    /// 仅在高清出图（含图片图纸走 COM）路径生效；常规 accoreconsole -EXPORT 路径不认该设置。
+    /// 由 RasterPlotterFactory 写进 pc3 的 phys_resolution_x/y、effective_resolution_x/y；
+    /// AutoCAD 约束「光栅质量不能超过矢量质量」由 PrintQuality.ResolveVectorDpi 兜底。
+    /// v4.18 修订六：默认 2400 → 1200。</summary>
+    public int VectorQualityDpi { get; set; } = 1200;
 
     /// <summary>v4.5：PDF 输出结构。false=按原文件夹结构（默认，PDF 输出到 PDF文件\相对子目录\）；
     /// true=全部放在 PDF文件\ 根下（不同子目录同名图纸由 UniquePdfPath 加 (2)(3) 后缀）。
@@ -58,7 +66,9 @@ internal sealed class PrintOptions
 
     /// <summary>v4.12：单张转换超时秒数（0=不限制，默认）。单张转换耗时超过该值时**中止该张**
     /// （杀掉其 accoreconsole 会话），并把该文件退回 UI「待处理」栏，用户可稍后单独转换。
-    /// 取代原"长时提醒"（只提示不处理）。来自 settings.json 的「设置」→「打印/输出」。</summary>
+    /// 取代原"长时提醒"（只提示不处理）。来自 settings.json 的「设置」→「转换超时」。
+    /// 注：这里的默认值保持 0（不限制）——用户默认的 15 秒由 AppSettings.ConvertTimeoutSeconds
+    /// 在 MainForm 组装 PrintOptions 时注入；自测里直接 new PrintOptions 不应被默认超时干扰。</summary>
     public int ConvertTimeoutSeconds { get; set; } = 0;
 
     /// <summary>v4.12：本轮忽略"大文件阈值"与"单张转换超时"限制。
@@ -78,16 +88,17 @@ internal sealed class PrintOptions
     /// 关闭或"贴边(M=0)"时回退原有 COM 预处理路径（兜底开关，正常无需关闭）。</summary>
     public bool AccorePageSetup { get; set; } = true;
 
-    /// <summary>v4.17 修订三：PDF 子文件夹名称模板（来自 settings.json，默认 "PDF-HH:mm:ss"，全角冒号）。
+    /// <summary>v4.17 修订三：PDF 子文件夹名称模板（v4.18 修订七起固定为 PDF-MM／dd／HH：mm：ss，设置窗口不再暴露）。
     /// 由引擎在本轮开始时按 RunStartedAt 展开一次，产出本轮 PDF 子文件夹名。</summary>
-    public string PdfFolderTemplate { get; set; } = "PDF-HH:mm:ss";
+    public string PdfFolderTemplate { get; set; } = AppSettings.PdfFolderTemplateDefault;
 
     /// <summary>v4.17 修订三：本轮转换的开始时刻（UI 点击"开始转换"时记录，DateTime.Now）。
     /// PDF 子文件夹名按此时刻展开 —— 与日志里的"开始时间"一致，便于用户按时间对上批次。</summary>
     public DateTime? RunStartedAt { get; set; }
 
     /// <summary>v4.16：浅拷贝。仅供"含图片/嵌入对象图纸强制开线宽"分支使用——
-    /// PrintOptions 在多线程出图间共享，绝不可就地改 ShowLineWeight（会串到别的图纸）。</summary>
+    /// PrintOptions 在多线程出图间共享，绝不可就地改 ShowLineWeight（会串到别的图纸）。
+    /// v4.18：新增的 VectorQualityDpi 等字段由 MemberwiseClone 自动随对象一并浅拷贝。</summary>
     public PrintOptions Clone() => (PrintOptions)MemberwiseClone();
 
     /// <summary>根据模式得到要设置的打印样式表文件名（ctb）。</summary>

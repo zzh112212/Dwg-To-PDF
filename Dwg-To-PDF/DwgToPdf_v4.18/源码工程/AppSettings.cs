@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -13,17 +13,25 @@ namespace DwgToPdf.Batch;
 /// 注：手写 JSON 序列化（少量字段）以避免 .NET 4.8 缺少 System.Text.Json。</summary>
 public class AppSettings
 {
-    /// <summary>默认：质量审查判定"PDF 过小"的下限（字节）。10KB。</summary>
-    public int QualityMinFileSizeBytes { get; set; } = 10 * 1024;
+    /// <summary>默认：质量审查判定"PDF 过小"的下限（字节）。
+    /// v4.18 修订六（用户要求）：10KB → 5KB —— 5KB 以下直接判不合格。</summary>
+    public int QualityMinFileSizeBytes { get; set; } = 5 * 1024;
 
     /// <summary>默认：用户自定义 INSERT 块名（额外补充模式——默认识别所有 INSERT 块；这里只追加）。
     /// 例：["EQWE", "MY_FRAME"]，逗号或换行分隔。</summary>
     public List<string> ExtraBlockNames { get; set; } = new List<string>();
 
-    /// <summary>v4.15：含真光栅 IMAGE（且外部图完整）图纸的高清出图 dpi（光栅图像质量）。
+    /// <summary>v4.15：含真光栅 IMAGE（且外部图完整）图纸的高清出图 dpi（= AutoCAD 的「光栅图像质量」）。
     /// 0=关闭；1200/2400/4800=该类图纸改走 COM + DwgToPdf_Quality&lt;dpi&gt;.pc3（更慢但清晰）。
-    /// 默认 2400（实测 2400 与 4800 图片像素相同，2400 更快）。</summary>
-    public int RasterImageDpi { get; set; } = 2400;
+    /// v4.18 修订六（用户要求）：默认由 2400 改为 0（关闭，按原方式出图）——需要图片清晰时再自行开启。</summary>
+    public int RasterImageDpi { get; set; } = 0;
+
+    /// <summary>v4.18：矢量质量(E) dpi。对应 AutoCAD「PDF 选项 → 质量 → 矢量质量(E)」，
+    /// 仅在高清出图（含图片图纸走 COM）路径生效；常规 accoreconsole -EXPORT 路径不认该设置。
+    /// 1200/2400/4800 三档；v4.18 修订六（用户要求）：默认由 2400 改为 1200。
+    /// AutoCAD 约束「光栅质量不能超过矢量质量」由
+    /// PrintQuality.ResolveVectorDpi 在生成 pc3 时兜底（矢量不得低于光栅）。</summary>
+    public int VectorQualityDpi { get; set; } = 1200;
 
     /// <summary>v4.5：PDF 输出结构。false=按原文件夹结构（默认，PDF 随源目录层级存放）；
     /// true=全部放在输出文件夹\PDF文件\ 根下（不同子目录同名图纸工作名=子目录前缀，互不覆盖）。</summary>
@@ -36,9 +44,10 @@ public class AppSettings
     // v4.12：删除 "长时转换提醒"（原 v4.8 SlowFileRemindSeconds 设置项）——用户反馈该提醒无价值。
     // 旧 settings.json 里残留的该键读取时会被忽略（ReadXxx 按名查找，未识别的键不参与）。
 
-    /// <summary>v4.12：单张转换超时秒数（0=不限制，默认）。超时则中止该张并退回「待处理」栏。
-    /// 新键（不复用 SlowFileRemindSeconds），默认 0 避免旧配置 30 秒直接导致大量中止。</summary>
-    public int ConvertTimeoutSeconds { get; set; } = 0;
+    /// <summary>v4.12：单张转换超时秒数（0=不限制）。超时则中止该张并退回「待处理」栏。
+    /// 新键（不复用 SlowFileRemindSeconds），默认 0 避免旧配置 30 秒直接导致大量中止。
+    /// v4.18 修订六（用户要求）：默认 0 → 15 秒（accore 单张实测 2~3 秒，15 秒足够；超时即硬停该张）。</summary>
+    public int ConvertTimeoutSeconds { get; set; } = 15;
 
     // === v4.6：界面状态记忆（记住上次使用状态，启动自动恢复） ===
 
@@ -60,11 +69,9 @@ public class AppSettings
     /// <summary>v4.6：质量核查选项（默认开）。</summary>
     public bool QualityCheck { get; set; } = true;
 
-    /// <summary>v4.6：识别块图框选项。v4.11 起默认开（用户要求：默认识别块图框）。</summary>
-    // v4.12 修订：默认由 true 改为 false —— 实测开启"识别块图框"会让识别阶段 +45%，
-    // 而"整幅图框就是一个块"的图纸（如 H47 EQWE 总成）自 v4.12 修订起已能自动修正
-    //（按全图范围出图，不依赖该开关）。仅在识别结果不完整、日志提示 BLOCKHINT 时才建议开启。
-    public bool BlockFrame { get; set; } = false;
+    /// <summary>v4.6：识别块图框选项。
+    /// v4.11 起默认开；v4.12 一度改为 false（识别 +45%）；v4.18 修订六（用户要求）恢复默认 true。</summary>
+    public bool BlockFrame { get; set; } = true;
 
     /// <summary>v4.6：窗口位置/大小（启动恢复）。HasValue=false 表示未记录过，走默认居中。</summary>
     public int? WinLeft { get; set; }
@@ -77,13 +84,31 @@ public class AppSettings
     /// 每次"开始转换"按**该轮开始时刻**展开一次，作为输出文件夹下的 PDF 子目录名，
     /// 使每批产出的 PDF 各自归入独立文件夹、互不覆盖。
     /// 可用占位符：HH=时、mm=分、ss=秒，另支持 yyyy / MM / dd（当时钟精度不够时可用日期）。
-    /// 默认 "PDF-HH:mm:ss"（例：10:30:15 转换 → PDF-10：30：15，全角冒号：Windows 文件名不允许半角冒号）。
+    /// v4.18 修订七（用户要求）：设置窗口不再暴露该项，模板固定为默认值
+    /// "PDF-MM／dd／HH：mm：ss"（月／日／时：分：秒，如 PDF-12／05／16：45：30）。
     /// 非法路径字符会被过滤；空白/过滤后为空回落默认值；同一秒内再次转换自动追加 -2、-3。</summary>
-    public string PdfFolderTemplate { get; set; } = "PDF-HH:mm:ss";
+    public string PdfFolderTemplate { get; set; } = PdfFolderTemplateDefault;
 
     /// <summary>v4.18：日志抽屉是否展开（默认收起——收起态只占 34px，把 96px 还给图纸清单；
     /// 用户展开过一次后记住状态，下次启动沿用）。</summary>
     public bool LogExpanded { get; set; } = false;
+
+    /// <summary>v4.18 修订六：设置结构版本。老 settings.json 没有该键 → 读出来是 Legacy(1)，
+    /// Load 时一次性迁移到当前默认值并回写，避免"改了默认值但老机器仍是旧值"。
+    /// 属性默认值故意保持 Legacy，这样缺键的旧文件才会触发迁移。</summary>
+    public int SettingsRevision { get; set; } = SettingsRevisionLegacy;
+
+    /// <summary>修订六之前的配置（默认值集：光栅 2400 / 矢量 2400 / 超时 0 / 块图框关 / 质量下限 10KB /
+    /// PDF 子文件夹 PDF-HH:mm:ss）。</summary>
+    public const int SettingsRevisionLegacy = 1;
+
+    /// <summary>修订六（2026-12-05）改默认值：
+    /// 光栅质量=关闭(0)、矢量质量=1200、超时=15s、块图框=开、质量下限=5KB。</summary>
+    public const int SettingsRevisionDefaults = 2;
+
+    /// <summary>当前设置结构版本。修订七（2026-12-05）：
+    /// PDF 子文件夹名固定为 PDF-MM／dd／HH：mm：ss（设置窗口不再暴露该项，老配置里存的自定义模板作废）。</summary>
+    public const int SettingsRevisionCurrent = 3;
 
     /// <summary>settings.json 路径：%APPDATA%\DwgToPdf\settings.json</summary>
     public static string DefaultPath
@@ -134,10 +159,15 @@ public class AppSettings
     /// <summary>PDF 子文件夹默认名（v4.17 及以前的固定名），模板解析失败时用它兜底。</summary>
     public const string PdfFolderNameDefault = "PDF文件";
 
-    /// <summary>PDF 子文件夹名称模板的默认值：PDF-时:分:秒（全角冒号，Windows 合法）。</summary>
-    public const string PdfFolderTemplateDefault = "PDF-HH:mm:ss";
+    /// <summary>PDF 子文件夹名称模板的默认值（v4.18 修订七）：
+    /// 月／日／时：分：秒 —— 例 12月5日16:45:30 → "PDF-12／05／16：45：30"。
+    /// 分隔符必须是**全角**「／」「：」：半角 / 与 : 是 Windows 文件名非法字符，
+    /// 展开阶段会被当作非法字符过滤掉（"12/05" 会变成 "1205"），所以常量里直接写全角。
+    /// 设置窗口已不暴露该输入项（用户要求删掉），此模板为固定值。</summary>
+    public const string PdfFolderTemplateDefault = "PDF-MM／dd／HH：mm：ss";
 
-    /// <summary>从指定路径加载；文件不存在则创建并返回默认值。加载失败回退内存默认。</summary>
+    /// <summary>从指定路径加载；文件不存在则创建并返回默认值。加载失败回退内存默认。
+    /// v4.18 修订六：读到老版本配置（缺 SettingsRevision 键 = Legacy）时，一次性迁移到新默认值并回写。</summary>
     public static AppSettings Load(string path = null)
     {
         if (string.IsNullOrEmpty(path)) path = DefaultPath;
@@ -146,16 +176,48 @@ public class AppSettings
             if (!File.Exists(path))
             {
                 var fresh = new AppSettings();
+                fresh.SettingsRevision = SettingsRevisionCurrent;
                 fresh.Save(path);
                 return fresh;
             }
             string json = File.ReadAllText(path, Encoding.UTF8);
-            return Parse(json);
+            var loaded = Parse(json);
+            if (loaded.SettingsRevision < SettingsRevisionCurrent)
+            {
+                loaded.ApplyRevisionDefaults();
+                loaded.Save(path); // 回写失败不影响本次使用：内存值已生效
+            }
+            return loaded;
         }
         catch
         {
-            return new AppSettings();
+            var fallback = new AppSettings();
+            fallback.SettingsRevision = SettingsRevisionCurrent;
+            return fallback;
         }
+    }
+
+    /// <summary>v4.18 修订六 / 修订七：老配置 → 新默认值的分段一次性迁移。
+    /// 按版本号逐档升级：<2 覆盖五项默认值；<3 覆盖 PDF 子文件夹模板。
+    /// 已是 revision 2 的配置**不会**被再次覆盖那五项——用户此后手改的值必须留住。
+    /// 其余字段（输出目录、窗口位置、块名列表等）一概不动。</summary>
+    private void ApplyRevisionDefaults()
+    {
+        int rev = SettingsRevision;
+        if (rev < SettingsRevisionDefaults)
+        {
+            QualityMinFileSizeBytes = 5 * 1024;
+            RasterImageDpi = 0;
+            VectorQualityDpi = 1200;
+            ConvertTimeoutSeconds = 15;
+            BlockFrame = true;
+        }
+        if (rev < SettingsRevisionCurrent)
+        {
+            // 修订七：子文件夹名固定为 PDF-月／日／时：分：秒，旧的自定义模板（PDF-HH:mm:ss）作废
+            PdfFolderTemplate = PdfFolderTemplateDefault;
+        }
+        SettingsRevision = SettingsRevisionCurrent;
     }
 
     /// <summary>保存到指定路径（默认 DefaultPath）。失败静默（仅回 false）。</summary>
@@ -192,6 +254,8 @@ public class AppSettings
         sb.Append("\"QualityMinFileSizeBytes\":").Append(s.QualityMinFileSizeBytes).Append(",");
         // v4.15：含图片图纸高清出图 dpi（0=关闭）
         sb.Append("\"RasterImageDpi\":").Append(s.RasterImageDpi).Append(",");
+        // v4.18：矢量质量(E) dpi（对应 AutoCAD「PDF 选项 → 质量 → 矢量质量」，仅高清 COM 路径生效）
+        sb.Append("\"VectorQualityDpi\":").Append(s.VectorQualityDpi).Append(",");
         sb.Append("\"PdfFlatOutput\":").Append(s.PdfFlatOutput ? "true" : "false").Append(",");
         // v4.8：大文件阈值（v4.12 起语义=超过则退回待转换）
         sb.Append("\"MaxDwgSizeBytes\":").Append(s.MaxDwgSizeBytes).Append(",");
@@ -222,10 +286,12 @@ public class AppSettings
         sb.Append("\"WinWidth\":").Append(NullableJson(s.WinWidth)).Append(",");
         sb.Append("\"WinHeight\":").Append(NullableJson(s.WinHeight)).Append(",");
         sb.Append("\"WinMaximized\":").Append(s.WinMaximized ? "true" : "false").Append(",");
-        // v4.17 修订三：PDF 子文件夹名称模板（默认 PDF-HH:mm:ss）
+        // v4.17 修订三 / v4.18 修订七：PDF 子文件夹名称模板（固定默认 PDF-MM／dd／HH：mm：ss）
         sb.Append("\"PdfFolderTemplate\":\"").Append(EscapeJson(s.PdfFolderTemplate ?? "")).Append("\",");
         // v4.18：日志抽屉展开状态
-        sb.Append("\"LogExpanded\":").Append(s.LogExpanded ? "true" : "false");
+        sb.Append("\"LogExpanded\":").Append(s.LogExpanded ? "true" : "false").Append(",");
+        // v4.18 修订六：设置结构版本（写出的永远是当前版本，读入时旧版本触发一次性迁移）
+        sb.Append("\"SettingsRevision\":").Append(SettingsRevisionCurrent);
         sb.Append("}");
         return sb.ToString();
     }
@@ -245,6 +311,8 @@ public class AppSettings
         s.QualityMinFileSizeBytes = ReadIntField(json, "QualityMinFileSizeBytes", s.QualityMinFileSizeBytes);
         // v4.15：含图片图纸高清出图 dpi（缺字段=默认 2400）
         s.RasterImageDpi = ReadIntField(json, "RasterImageDpi", s.RasterImageDpi);
+        // v4.18：矢量质量(E) dpi（缺字段=默认 2400；旧 settings.json 无该键时平滑回落）
+        s.VectorQualityDpi = ReadIntField(json, "VectorQualityDpi", s.VectorQualityDpi);
         s.PdfFlatOutput = ReadBoolField(json, "PdfFlatOutput", s.PdfFlatOutput);
         // v4.8：大文件阈值（缺字段=保持默认值；v4.12 起语义=超过则退回待转换）
         s.MaxDwgSizeBytes = ReadLongField(json, "MaxDwgSizeBytes", s.MaxDwgSizeBytes);
@@ -264,10 +332,12 @@ public class AppSettings
         s.WinWidth = ReadNullableIntField(json, "WinWidth");
         s.WinHeight = ReadNullableIntField(json, "WinHeight");
         s.WinMaximized = ReadBoolField(json, "WinMaximized", s.WinMaximized);
-        // v4.17 修订三：PDF 子文件夹名称模板（缺字段=默认 PDF-HH:mm:ss；空白串按默认值处理由调用方兜底）
+        // v4.17 修订三：PDF 子文件夹名称模板（缺字段=默认模板；老版本存的自定义值由迁移统一覆盖）
         s.PdfFolderTemplate = ReadStringField(json, "PdfFolderTemplate", s.PdfFolderTemplate);
         // v4.18：日志抽屉展开状态（缺字段=默认收起）
         s.LogExpanded = ReadBoolField(json, "LogExpanded", s.LogExpanded);
+        // v4.18 修订六：设置结构版本（缺字段=Legacy，交由 Load 触发一次性迁移）
+        s.SettingsRevision = ReadIntField(json, "SettingsRevision", s.SettingsRevision);
         return s;
     }
 

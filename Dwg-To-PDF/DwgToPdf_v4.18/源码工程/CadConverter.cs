@@ -57,6 +57,17 @@ internal sealed partial class CadConverter
     /// <summary>该实例是否由本工具启动（true=转换结束后应 Shutdown）；附加的用户实例=false。</summary>
     public bool OwnsInstance => _ownsInstance;
 
+    /// <summary>
+    /// v4.18 修订四：超时硬停 —— 仅当本实例由工具自启时，结束其 acad 进程以解除阻塞中的同步 COM 调用。
+    /// 附加的用户实例（OwnsInstance=false）一律返回 0，绝不误杀用户 AutoCAD（PRJ-008）。
+    /// 返回结束的进程数（0=未结束：用户实例或已退出/未登记）。
+    /// </summary>
+    public int KillOwnedInstanceOnTimeout()
+    {
+        if (!_ownsInstance || _ownedAcadPids == null || _ownedAcadPids.Count == 0) return 0;
+        return ComStarter.KillOwnedPids(_ownedAcadPids);
+    }
+
     public CadConverter()
         : this(null, attachToRunning: false)
     {

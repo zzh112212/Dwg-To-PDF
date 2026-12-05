@@ -76,7 +76,7 @@ internal sealed class SegmentedControl : Control
     private int _selectedIndex = -1;
     private int _hoverIndex = -1;
     private Rectangle[] _segments = new Rectangle[0];
-    private int _radius = 8;
+    private int _radius = 6;
     private bool _pressed;
 
     public event EventHandler SelectedIndexChanged;
@@ -150,7 +150,7 @@ internal sealed class SegmentedControl : Control
             _segments = new Rectangle[0];
             return;
         }
-        _radius = DpiUtil.Scale(8);
+        _radius = DpiUtil.Scale(6);
         int inset = DpiUtil.Scale(2);
         int pad = DpiUtil.Scale(22);
         int inner = Math.Max(0, Width - inset * 2);
@@ -369,8 +369,8 @@ internal sealed class ToggleSwitch : Control
         var track = new Rectangle(0, y, trackW, trackH);
 
         Color trackColor = !Enabled
-            ? ColorTranslator.FromHtml("#E9EBF0")
-            : (_checked ? UiTheme.Accent : ColorTranslator.FromHtml("#CBD1DB"));
+            ? ColorTranslator.FromHtml("#DFE3EA")
+            : (_checked ? UiTheme.Accent : ColorTranslator.FromHtml("#AFB9C7"));
         using (GraphicsPath path = PillLabel.RoundedRect(track, trackH / 2))
         using (var brush = new SolidBrush(trackColor))
             g.FillPath(brush, path);
@@ -421,7 +421,53 @@ internal sealed class ToggleSwitch : Control
     protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
 }
 
-/// <summary>两行空状态（主行标题 + 副行"下一步该做什么"），替代三块同权的灰色居中文字。</summary>
+/// <summary>空状态图标：32×32 淡蓝圆角方框 + GDI+ 线条文档图标（无 emoji / 外部图片）。</summary>
+internal sealed class EmptyStateGlyph : Control
+{
+    public EmptyStateGlyph()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        BackColor = UiTheme.Surface;
+        Size = new Size(DpiUtil.Scale(32), DpiUtil.Scale(32));
+        Anchor = AnchorStyles.None;
+        Margin = new Padding(3, 6, 3, 3);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float scale = DpiUtil.Factor;
+        if (scale <= 0f) scale = 1f;
+        float lineW = Math.Max(1f, scale);
+
+        var rect = new Rectangle(0, 0, Math.Max(2, Width - 1), Math.Max(2, Height - 1));
+        int r = Math.Max(1, DpiUtil.Scale(UiTheme.RadiusControl));
+        using (GraphicsPath path = PillLabel.RoundedRect(rect, r))
+        {
+            using (var brush = new SolidBrush(UiTheme.AccentSoft)) g.FillPath(brush, path);
+            using (var pen = new Pen(UiTheme.GlassEdge, lineW)) g.DrawPath(pen, path);
+        }
+
+        // 文档轮廓：矩形 + 右上角折线 + 两条正文线
+        int pad = DpiUtil.Scale(7);
+        var doc = new Rectangle(rect.X + pad, rect.Y + pad - DpiUtil.Scale(1),
+            Math.Max(4, rect.Width - pad * 2), Math.Max(4, rect.Height - pad * 2));
+        int fold = Math.Max(2, DpiUtil.Scale(4));
+        using (var pen = new Pen(UiTheme.Accent, lineW))
+        {
+            g.DrawRectangle(pen, doc);
+            g.DrawLine(pen, doc.Right - fold, doc.Top, doc.Right - fold, doc.Top + fold);
+            g.DrawLine(pen, doc.Right - fold, doc.Top + fold, doc.Right, doc.Top + fold);
+            int lh = Math.Max(3, DpiUtil.Scale(4));
+            int y1 = doc.Top + fold + lh;
+            g.DrawLine(pen, doc.Left + fold, y1, doc.Right - fold, y1);
+            g.DrawLine(pen, doc.Left + fold, y1 + lh, doc.Left + (doc.Width * 2) / 3, y1 + lh);
+        }
+    }
+}
+
+/// <summary>两行空状态（图标 + 主行标题 + 副行"下一步该做什么"），替代三块同权的灰色居中文字。</summary>
 internal sealed class EmptyStatePanel : Panel
 {
     private readonly Label _title;
@@ -432,12 +478,14 @@ internal sealed class EmptyStatePanel : Panel
         Dock = DockStyle.Fill;
         BackColor = UiTheme.Surface;
 
+        var glyph = new EmptyStateGlyph();
         _title = new Label
         {
             Text = title ?? "",
             AutoSize = true,
             Font = UiTheme.SectionFont,
-            ForeColor = ColorTranslator.FromHtml("#5B616E"),
+            // v4.18 修订五：原 #5B616E 偏浅，空状态主文案改用正文色（对比度 13:1）
+            ForeColor = UiTheme.Text,
             BackColor = Color.Transparent,
             Anchor = AnchorStyles.None
         };
@@ -446,7 +494,7 @@ internal sealed class EmptyStatePanel : Panel
             Text = desc ?? "",
             AutoSize = true,
             Font = UiTheme.HintFont,
-            ForeColor = UiTheme.DisabledText,
+            ForeColor = UiTheme.Muted,
             BackColor = Color.Transparent,
             Anchor = AnchorStyles.None,
             Margin = new Padding(3, 6, 3, 3)
@@ -456,16 +504,18 @@ internal sealed class EmptyStatePanel : Panel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 4,
+            RowCount = 5,
             BackColor = UiTheme.Surface
         };
         tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         tbl.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // 图标
+        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // 标题
+        tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // 引导
         tbl.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
-        tbl.Controls.Add(_title, 0, 1);
-        tbl.Controls.Add(_desc, 0, 2);
+        tbl.Controls.Add(glyph, 0, 1);
+        tbl.Controls.Add(_title, 0, 2);
+        tbl.Controls.Add(_desc, 0, 3);
         Controls.Add(tbl);
     }
 
@@ -495,7 +545,7 @@ internal sealed class SearchBox : Panel
     private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
 
     private readonly Button _btnClear;
-    private int _radius = 8;
+    private int _radius = 6;
 
     /// <summary>文本变化（含清空）。</summary>
     public event EventHandler QueryChanged;
@@ -509,7 +559,7 @@ internal sealed class SearchBox : Panel
         BackColor = UiTheme.Background;
         Height = DpiUtil.Scale(30);
         Width = DpiUtil.Scale(280);
-        _radius = DpiUtil.Scale(8);
+        _radius = DpiUtil.Scale(6);
 
         Input = new TextBox
         {

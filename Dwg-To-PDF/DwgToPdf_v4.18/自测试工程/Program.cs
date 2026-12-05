@@ -539,8 +539,18 @@ namespace DwgToPdf.SelfTest
             Console.WriteLine("DIR-E2E 用时: " + sw.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
             Console.WriteLine("DIR-E2E: 输入 " + files.Count + " 张, 新增 PDF " + newPdfs + " 张, 失败 " + failed.Count + " 张（输出结构: " + (flat ? "扁平" : "按原结构") + "）");
             foreach (var f in failed) Console.WriteLine("  [失败] " + f);
-            Assertion.True(newPdfs == files.Count, "dir-e2e produced " + files.Count + " pdfs, got " + newPdfs);
-            Assertion.True(failed.Count == 0, "dir-e2e no failed files, failed=" + failed.Count);
+            // v4.18 修订三：DWGTOPDF_TIMEOUT_EXPECT=1 → 故意把超时阈值设到极小，
+            // 期望所有图纸「退回待处理」、不产出 PDF（证明超时链路真的生效，而不是回归失败）。
+            if (System.Environment.GetEnvironmentVariable("DWGTOPDF_TIMEOUT_EXPECT") == "1")
+            {
+                Assertion.True(newPdfs == 0, "timeout-e2e produced no pdf, got " + newPdfs);
+                Assertion.True(failed.Count == files.Count, "timeout-e2e all files returned, missing=" + (files.Count - failed.Count));
+            }
+            else
+            {
+                Assertion.True(newPdfs == files.Count, "dir-e2e produced " + files.Count + " pdfs, got " + newPdfs);
+                Assertion.True(failed.Count == 0, "dir-e2e no failed files, failed=" + failed.Count);
+            }
             // v4.5：扁平模式断言——所有新增 PDF 必须直接位于 PDF文件\ 根下（无子目录层级）
             if (flat)
             {
@@ -552,7 +562,7 @@ namespace DwgToPdf.SelfTest
         }
 
         /// <summary>v4.17 修订三：--dirp —— 用同一个“本轮开始时刻”把同一批图纸连转两次。
-        /// 第一轮产出 PDF-HH:mm:ss，第二轮必须产出 PDF-HH:mm:ss-2 而不是覆盖/合并进第一批。
+        /// 第一轮产出 PDF-月／日／时：分：秒，第二轮必须产出 同名-2 而不是覆盖/合并进第一批。
         /// 直接对应用户确认的语义：“两次运行同名则自动加 -2 后缀”。</summary>
         private static void RunDirPinned(string inputDir, string outDir)
         {
@@ -560,12 +570,12 @@ namespace DwgToPdf.SelfTest
             RunDirE2E(inputDir, outDir, pinStart: pin);
             Console.WriteLine("[dirp] 第二轮使用同一开始时刻 " + pin.ToString("HH:mm:ss") + " …");
             RunDirE2E(inputDir, outDir, pinStart: pin);
-            string f1 = System.IO.Path.Combine(outDir, "PDF-09：08：07");
-            string f2 = System.IO.Path.Combine(outDir, "PDF-09：08：07-2");
-            Assertion.True(System.IO.Directory.Exists(f1), "v4.17 修订三 dirp 第一批落在 PDF-09:08:07");
+            string f1 = System.IO.Path.Combine(outDir, "PDF-10／15／09：08：07");
+            string f2 = System.IO.Path.Combine(outDir, "PDF-10／15／09：08：07-2");
+            Assertion.True(System.IO.Directory.Exists(f1), "v4.18 修订七 dirp 第一批落在 PDF-10／15／09：08：07");
             Assertion.True(System.IO.Directory.Exists(f2), "v4.17 修订三 dirp 第二批追加 -2 后缀（同秒不覆盖）");
             Assertion.True(System.IO.Directory.GetFiles(f2, "*.pdf").Length > 0, "v4.17 修订三 dirp -2 目录非空", "pdfs=" + System.IO.Directory.GetFiles(f2, "*.pdf").Length);
-            Assertion.True(!System.IO.Directory.Exists(System.IO.Path.Combine(outDir, "PDF-09：08：07-3")),
+            Assertion.True(!System.IO.Directory.Exists(System.IO.Path.Combine(outDir, "PDF-10／15／09：08：07-3")),
                 "v4.17 修订三 dirp 不会多出 -3（只跑了两轮）");
         }
 
@@ -1050,6 +1060,89 @@ namespace DwgToPdf.SelfTest
             Assertion.True(settingsJson.Contains("\"LogExpanded\""), "settings json keeps LogExpanded");
             Assertion.True(DwgToPdf.Batch.AppSettings.Parse("{\"LogExpanded\":true}").LogExpanded, "settings LogExpanded roundtrip");
             Assertion.True(!DwgToPdf.Batch.AppSettings.Parse("{}").LogExpanded, "settings LogExpanded default false");
+            // v4.18 修订三：矢量质量(E) 独立设置——手写 JSON 三处齐全 / pc3 缓存键 / 光栅≤矢量约束
+            Assertion.True(settingsJson.Contains("\"VectorQualityDpi\""), "settings json keeps VectorQualityDpi");
+            Assertion.True(DwgToPdf.Batch.AppSettings.Parse("{\"VectorQualityDpi\":4800}").VectorQualityDpi == 4800, "settings VectorQualityDpi roundtrip");
+            Assertion.True(DwgToPdf.Batch.AppSettings.Parse("{}").VectorQualityDpi == DwgToPdf.Batch.PrintQuality.VectorDpiDefault, "settings VectorQualityDpi default");
+            Assertion.True(System.Array.IndexOf(DwgToPdf.Batch.PrintQuality.VectorDpiChoices, DwgToPdf.Batch.PrintQuality.VectorDpiDefault) >= 0, "vector default in choices");
+            Assertion.True(DwgToPdf.Batch.PrintQuality.QualityPlotterName(2400, 4800) != DwgToPdf.Batch.PrintQuality.QualityPlotterName(2400, 1200), "vector dpi in pc3 cache key");
+            Assertion.True(DwgToPdf.Batch.PrintQuality.ResolveVectorDpi(4800, 1200) == 4800, "vector never below raster");
+// v4.18 修订三：pc3 自定义特性真的写入「光栅图像质量 / 矢量质量」两档（对应 PDF 选项）
+string fakePc3 = "name=\"Raster_Limit\r\nvalue=600\r\nname=\"Monochrome_Raster_Limit\r\nvalue=600\r\n"
+	+ "phys_resolution_x=2400.0\r\nphys_resolution_y=2400.0\r\n"
+	+ "effective_resolution_x=2400.0\r\neffective_resolution_y=2400.0\r\n";
+string pqReason;
+string patched = DwgToPdf.Batch.RasterPlotterFactory.PatchQuality(fakePc3, 2400, 4800, out pqReason);
+Assertion.True(patched != null && patched.Contains("value=2400"), "patch quality writes raster dpi");
+Assertion.True(patched != null && patched.Contains("effective_resolution_x=4800.0"), "patch quality writes vector dpi");
+string patched2 = DwgToPdf.Batch.RasterPlotterFactory.PatchQuality(fakePc3, 4800, 1200, out pqReason);
+Assertion.True(patched2 != null && patched2.Contains("effective_resolution_x=4800.0"), "vector never below raster in pc3");
+
+// v4.18 修订六：默认值调整（光栅关闭 / 矢量 1200 / 超时 15s / 块图框开 / 质量下限 5KB）
+Assertion.True(DwgToPdf.Batch.PrintQuality.RasterDpiDefault == DwgToPdf.Batch.PrintQuality.RasterDpiOff, "raster default off");
+Assertion.True(DwgToPdf.Batch.PrintQuality.VectorDpiDefault == 1200, "vector default 1200");
+var defSettings = DwgToPdf.Batch.AppSettings.Parse("{}");
+Assertion.True(defSettings.ConvertTimeoutSeconds == 15, "settings timeout default 15");
+Assertion.True(defSettings.QualityMinFileSizeBytes == 5 * 1024, "settings min size default 5KB");
+Assertion.True(defSettings.RasterImageDpi == 0, "settings raster default off");
+Assertion.True(defSettings.VectorQualityDpi == 1200, "settings vector default 1200");
+Assertion.True(defSettings.BlockFrame, "settings blockframe default on");
+Assertion.True(settingsJson.Contains("\"SettingsRevision\""), "settings json keeps SettingsRevision");
+
+// 老配置（无 SettingsRevision 键）加载后必须一次性迁移到新默认值、回写，且不丢用户自己的设置
+string legacyPath = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+    "dwg2pdf_legacy_" + System.Guid.NewGuid().ToString("N") + ".json");
+System.IO.File.WriteAllText(legacyPath,
+    "{\"QualityMinFileSizeBytes\":10240,\"RasterImageDpi\":2400,\"VectorQualityDpi\":2400,"
+    + "\"ConvertTimeoutSeconds\":20,\"BlockFrame\":false,\"LastOutputDir\":\"D:/keep\","
+    + "\"PdfFolderTemplate\":\"PDF-HH:mm:ss\"}");
+try
+{
+    var migrated = DwgToPdf.Batch.AppSettings.Load(legacyPath);
+    Assertion.True(migrated.SettingsRevision == DwgToPdf.Batch.AppSettings.SettingsRevisionCurrent, "legacy settings revision bumped");
+    Assertion.True(migrated.QualityMinFileSizeBytes == 5 * 1024 && migrated.RasterImageDpi == 0
+        && migrated.VectorQualityDpi == 1200 && migrated.ConvertTimeoutSeconds == 15 && migrated.BlockFrame,
+        "legacy settings migrated to new defaults");
+    // v4.18 修订七：旧的自定义子文件夹模板（PDF-HH:mm:ss）必须被新默认覆盖
+    Assertion.True(migrated.PdfFolderTemplate == DwgToPdf.Batch.AppSettings.PdfFolderTemplateDefault,
+        "v4.18 修订七 legacy pdf folder template migrated", migrated.PdfFolderTemplate);
+    Assertion.True(migrated.LastOutputDir == "D:/keep", "legacy migrate keeps user dir");
+    Assertion.True(System.IO.File.ReadAllText(legacyPath).Contains("\"SettingsRevision\":" + DwgToPdf.Batch.AppSettings.SettingsRevisionCurrent),
+        "legacy migrate rewritten to disk");
+    // 迁移只做一次：用户此后手动改的值不能被再次覆盖
+    var userEdit = DwgToPdf.Batch.AppSettings.Load(legacyPath);
+    userEdit.ConvertTimeoutSeconds = 30;
+    userEdit.Save(legacyPath);
+    Assertion.True(DwgToPdf.Batch.AppSettings.Load(legacyPath).ConvertTimeoutSeconds == 30, "post-migration user value sticks");
+}
+finally
+{
+    try { System.IO.File.Delete(legacyPath); } catch { }
+}
+
+// v4.18 修订七：已是 revision 2 的配置「只换 PDF 子文件夹模板」，五项默认值不得再被覆盖
+// （用户可能在修订六之后手改过光栅/矢量/超时，二次迁移把这些值抹掉就是事故）
+string v2Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+    "dwg2pdf_v2_" + System.Guid.NewGuid().ToString("N") + ".json");
+System.IO.File.WriteAllText(v2Path,
+    "{\"SettingsRevision\":2,\"QualityMinFileSizeBytes\":8192,\"RasterImageDpi\":2400,"
+    + "\"VectorQualityDpi\":4800,\"ConvertTimeoutSeconds\":40,\"BlockFrame\":false,"
+    + "\"PdfFolderTemplate\":\"PDF-HH:mm:ss\",\"LastOutputDir\":\"D:/keep2\"}");
+try
+{
+    var v2 = DwgToPdf.Batch.AppSettings.Load(v2Path);
+    Assertion.True(v2.SettingsRevision == DwgToPdf.Batch.AppSettings.SettingsRevisionCurrent, "rev2 revision bumped");
+    Assertion.True(v2.PdfFolderTemplate == DwgToPdf.Batch.AppSettings.PdfFolderTemplateDefault,
+        "v4.18 修订七 rev2 pdf folder template replaced", v2.PdfFolderTemplate);
+    Assertion.True(v2.QualityMinFileSizeBytes == 8192 && v2.RasterImageDpi == 2400
+        && v2.VectorQualityDpi == 4800 && v2.ConvertTimeoutSeconds == 40 && !v2.BlockFrame,
+        "v4.18 修订七 rev2 keeps user-tuned values");
+    Assertion.True(v2.LastOutputDir == "D:/keep2", "v4.18 修订七 rev2 keeps user dir");
+}
+finally
+{
+    try { System.IO.File.Delete(v2Path); } catch { }
+}
         }
 
         private static void TestFrameTemplateLibrary()
@@ -1464,14 +1557,14 @@ namespace DwgToPdf.SelfTest
         {
             var at = new DateTime(2026, 10, 15, 9, 8, 7);
 
-            // ① 默认模板：PDF-09：08：07（全角冒号，Windows 文件名合法）
+            // ① 默认模板：PDF-10／15／09：08：07（全角冒号，Windows 文件名合法）
             Assertion.True(DwgToPdf.Batch.AppSettings.ExpandPdfFolderTemplate(DwgToPdf.Batch.AppSettings.PdfFolderTemplateDefault, at)
-                == "PDF-09\uFF1A08\uFF1A07", "v4.17 修订三 默认模板展开 PDF-HH:mm:ss",
+                == "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07", "v4.18 修订七 默认模板展开 PDF-MM／dd／HH：mm：ss",
                 DwgToPdf.Batch.AppSettings.ExpandPdfFolderTemplate(DwgToPdf.Batch.AppSettings.PdfFolderTemplateDefault, at));
             // 空白模板回落默认模板（不是回落 PDF文件）
-            Assertion.True(DwgToPdf.Batch.AppSettings.ExpandPdfFolderTemplate("   ", at) == "PDF-09\uFF1A08\uFF1A07",
+            Assertion.True(DwgToPdf.Batch.AppSettings.ExpandPdfFolderTemplate("   ", at) == "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07",
                 "v4.17 修订三 空白模板回落默认模板");
-            Assertion.True(DwgToPdf.Batch.AppSettings.ExpandPdfFolderTemplate(null, at) == "PDF-09\uFF1A08\uFF1A07",
+            Assertion.True(DwgToPdf.Batch.AppSettings.ExpandPdfFolderTemplate(null, at) == "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07",
                 "v4.17 修订三 null 模板回落默认模板");
             // 自定义模板：日期 + 时钟组合
             // 注意：模板里的**字面圆点**不是占位符，会被原样保留 —— 只有冒号会被映射成全角。
@@ -1505,22 +1598,22 @@ namespace DwgToPdf.SelfTest
             // ③ ResolvePdfSubFolder：目标不存在 → 原名
             string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "st_pdfdir_" + Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(root);
-            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-09\uFF1A08\uFF1A07",
+            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07",
                 "v4.17 修订三 目标不存在返回原名");
             // 已存在（空文件夹也算占用）→ -2
-            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "PDF-09\uFF1A08\uFF1A07"));
-            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-09\uFF1A08\uFF1A07-2",
+            System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07"));
+            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07-2",
                 "v4.17 修订三 同名已存在追加 -2");
             // 同名是**文件**而非目录，同样算占用（不能把文件当目录写 PDF）
-            System.IO.File.WriteAllText(System.IO.Path.Combine(root, "PDF-09\uFF1A08\uFF1A07-2"), "x");
-            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-09\uFF1A08\uFF1A07-3",
+            System.IO.File.WriteAllText(System.IO.Path.Combine(root, "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07-2"), "x");
+            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07-3",
                 "v4.17 修订三 同名文件也占用 → 追加 -3");
-            // startedAt 缺省 → 用当前时刻（只断言不抛异常且形如 PDF-xx：xx：xx）
+            // startedAt 缺省 → 用当前时刻（只断言不抛异常且形如 PDF-MM／dd／HH：mm：ss，共 18 字符）
             string nowName = DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, null, DwgToPdf.Batch.AppSettings.PdfFolderTemplateDefault);
-            Assertion.True(nowName.StartsWith("PDF-") && nowName.Length == 12, "v4.17 修订三 startedAt 缺省用当前时刻", nowName);
+            Assertion.True(nowName.StartsWith("PDF-") && nowName.Length == 18, "v4.18 修订七 startedAt 缺省用当前时刻", nowName);
             // 纯名称解析、无副作用：磁盘状态没变（仍是 -2/-3 占用），同一参数必须仍解析出 -3
             // （这一条对应 RunCore 的契约：每轮只调用一次、赋值后只读，不会边解析边建目录）
-            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-09\uFF1A08\uFF1A07-3",
+            Assertion.True(DwgToPdf.Batch.ConverterEngine.ResolvePdfSubFolder(root, at, null) == "PDF-10\uFF0F15\uFF0F09\uFF1A08\uFF1A07-3",
                 "v4.17 修订三 纯解析无副作用，状态不变结果不变");
             try { System.IO.Directory.Delete(root, true); } catch { }
         }

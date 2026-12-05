@@ -279,6 +279,44 @@ internal static class ComStarter
         lock (_ownedGate) { _ownedPids.Remove(pid); }
     }
 
+    /// <summary>
+    /// v4.18 修订四：强制结束「指定 PID 集合」的工具自启 acad 进程（单 worker 硬停用）。
+    /// 只处理调用方传入且仍登记在 _ownedPids 中的 PID；结束前校验进程名仍为 acad，防 PID 复用误杀。
+    /// 绝不触碰未登记（用户）实例。返回结束数量。
+    /// </summary>
+    public static int KillOwnedPids(HashSet<int> pids)
+    {
+        if (pids == null || pids.Count == 0) return 0;
+        int[] targets;
+        lock (_ownedGate)
+        {
+            var valid = new List<int>();
+            foreach (var pid in pids)
+                if (_ownedPids.Contains(pid)) valid.Add(pid);   // 只处理仍登记的工具实例
+            targets = valid.ToArray();
+        }
+        int killed = 0;
+        foreach (var pid in targets)
+        {
+            try
+            {
+                var p = System.Diagnostics.Process.GetProcessById(pid);
+                if (p != null && !p.HasExited
+                    && string.Equals(p.ProcessName, "acad", StringComparison.OrdinalIgnoreCase))
+                {
+                    p.Kill();
+                    killed++;
+                }
+            }
+            catch { }
+            finally
+            {
+                lock (_ownedGate) { _ownedPids.Remove(pid); }
+            }
+        }
+        return killed;
+    }
+
     /// <summary>强制结束全部工具自启的 acad 进程，返回结束的数量。绝不触碰未登记（用户）实例。</summary>
     public static int KillAllOwned()
     {

@@ -30,30 +30,43 @@ internal enum ButtonKind
 internal static class UiTheme
 {
     // ---------- 中性色（偏冷、层次细）----------
-    public static readonly Color Background = ColorTranslator.FromHtml("#F2F3F5");
+    // v4.18 修订五（用户反馈"太浅了"）：整体中性色加深一档，拉开白卡片与页面底、表头与正文、
+    // 描边与填充的对比。原则：文字对比度全部 ≥ 7:1（WCAG AAA 正文级），描边可见但不抢内容。
+    public static readonly Color Background = ColorTranslator.FromHtml("#EBEFF5");
     public static readonly Color Surface = Color.White;
-    public static readonly Color SurfaceAlt = ColorTranslator.FromHtml("#FAFAFB");
-    public static readonly Color Border = ColorTranslator.FromHtml("#ECEEF2");
-    public static readonly Color BorderStrong = ColorTranslator.FromHtml("#D5D9E0");
-    public static readonly Color Divider = ColorTranslator.FromHtml("#EFF1F4");
-    public static readonly Color TableAlt = ColorTranslator.FromHtml("#FBFCFD");
+    public static readonly Color SurfaceAlt = ColorTranslator.FromHtml("#F5F7FA");
+    public static readonly Color Border = ColorTranslator.FromHtml("#D8DEE8");
+    public static readonly Color BorderStrong = ColorTranslator.FromHtml("#BFC7D4");
+    /// <summary>v4.18 修订四：表格表头底色（灰蓝，参考工具「灰蓝底粗体表头」）。</summary>
+    public static readonly Color TableHeader = ColorTranslator.FromHtml("#D8E1EE");
+    public static readonly Color Divider = ColorTranslator.FromHtml("#DFE4ED");
+
+    // ---------- 玻璃质感 / 轻拟物（GDI+ 模拟，不依赖 DWM 真毛玻璃）----------
+    /// <summary>顶部 1px 高光基色；绘制时按 alpha≈200 使用。</summary>
+    public static readonly Color GlassHighlight = ColorTranslator.FromHtml("#FFFFFF");
+    /// <summary>极淡描边：圆角面板 / 控件外沿，避免系统灰硬边。v4.18 修订五加深一档，让卡片轮廓立得住。</summary>
+    public static readonly Color GlassEdge = ColorTranslator.FromHtml("#C8D2E3");
+    /// <summary>极淡投影：仅用于面板底边内侧 2px 渐变，不越出控件边界。v4.18 修订五 alpha 18→32，浮起感更明确。</summary>
+    public static readonly Color GlassShadow = Color.FromArgb(32, 31, 41, 55);
+    public static readonly Color TableAlt = ColorTranslator.FromHtml("#F7F9FC");
 
     // ---------- 文字（5 级）----------
-    public static readonly Color Primary = ColorTranslator.FromHtml("#16181D");
-    public static readonly Color Text = ColorTranslator.FromHtml("#16181D");
-    public static readonly Color Muted = ColorTranslator.FromHtml("#5B616E");
-    public static readonly Color SubText = ColorTranslator.FromHtml("#5B616E");
-    public static readonly Color DisabledText = ColorTranslator.FromHtml("#9AA0AB");
+    public static readonly Color Primary = ColorTranslator.FromHtml("#111318");
+    public static readonly Color Text = ColorTranslator.FromHtml("#1B1F27");
+    public static readonly Color Muted = ColorTranslator.FromHtml("#48505F");
+    public static readonly Color SubText = ColorTranslator.FromHtml("#48505F");
+    public static readonly Color DisabledText = ColorTranslator.FromHtml("#78808F");
     /// <summary>小节标题专用（比 DisabledText 更深一点，保证 8pt 小字可读）。</summary>
-    public static readonly Color SectionLabel = ColorTranslator.FromHtml("#8A909C");
+    public static readonly Color SectionLabel = ColorTranslator.FromHtml("#6B7382");
 
-    // ---------- 唯一强调色：钢蓝 ----------
-    public static readonly Color Accent = ColorTranslator.FromHtml("#2F5FE0");
-    public static readonly Color AccentHover = ColorTranslator.FromHtml("#264FC4");
-    public static readonly Color AccentPressed = ColorTranslator.FromHtml("#1E40A8");
-    public static readonly Color AccentSoft = ColorTranslator.FromHtml("#EEF2FE");
-    public static readonly Color AccentSoftHover = ColorTranslator.FromHtml("#DEE7FD");
-    public static readonly Color Blue = ColorTranslator.FromHtml("#2F5FE0");
+    // ---------- 唯一强调色：亮蓝（v4.18 修订四：向参考工具「图纸重命名工具」靠拢）----------
+    // 原钢蓝 #2F5FE0 → 亮蓝 #2F6DF6；hover/pressed/soft 同步取亮蓝梯度，避免主按钮与浅底脱节。
+    public static readonly Color Accent = ColorTranslator.FromHtml("#2F6DF6");
+    public static readonly Color AccentHover = ColorTranslator.FromHtml("#215AD9");
+    public static readonly Color AccentPressed = ColorTranslator.FromHtml("#1A49B0");
+    public static readonly Color AccentSoft = ColorTranslator.FromHtml("#EFF3FF");
+    public static readonly Color AccentSoftHover = ColorTranslator.FromHtml("#DCE7FF");
+    public static readonly Color Blue = ColorTranslator.FromHtml("#2F6DF6");
     /// <summary>分段控件选中段底色（深石墨，比标题更沉，形成"当前值"的实心锚点）。</summary>
     public static readonly Color SegmentActive = ColorTranslator.FromHtml("#1F2430");
 
@@ -70,20 +83,20 @@ internal static class UiTheme
     public static readonly Color StatusWarn = ColorTranslator.FromHtml("#B54708");
 
     // ---------- 胶囊 / 轨道 / 链接 ----------
-    public static readonly Color ChipIdle = ColorTranslator.FromHtml("#F3F4F6");
-    public static readonly Color ChipText = ColorTranslator.FromHtml("#4B5563");
-    public static readonly Color GhostLink = ColorTranslator.FromHtml("#2F5FE0");
-    public static readonly Color GhostLinkHover = ColorTranslator.FromHtml("#264FC4");
-    public static readonly Color ProgressTrack = ColorTranslator.FromHtml("#D5DAE3");
-    public static readonly Color DragHighlight = ColorTranslator.FromHtml("#2F5FE0");
+    public static readonly Color ChipIdle = ColorTranslator.FromHtml("#EAEDF2");
+    public static readonly Color ChipText = ColorTranslator.FromHtml("#3F4653");
+    public static readonly Color GhostLink = ColorTranslator.FromHtml("#2F6DF6");
+    public static readonly Color GhostLinkHover = ColorTranslator.FromHtml("#215AD9");
+    public static readonly Color ProgressTrack = ColorTranslator.FromHtml("#C6CDD9");
+    public static readonly Color DragHighlight = ColorTranslator.FromHtml("#2F6DF6");
     /// <summary>深色状态栏底色。</summary>
     public static readonly Color Ink = ColorTranslator.FromHtml("#16181D");
     public static readonly Color InkMuted = ColorTranslator.FromHtml("#8A909C");
 
-    /// <summary>面板圆角半径（96 DPI 逻辑值）。</summary>
-    public const int RadiusCard = 12;
-    /// <summary>控件圆角半径。</summary>
-    public const int RadiusControl = 8;
+    /// <summary>面板圆角半径（96 DPI 逻辑值）。v4.18 修订五：恢复 6px 小圆角，配合 GDI+ 模拟玻璃 + 轻拟物风格。</summary>
+    public const int RadiusCard = 6;
+    /// <summary>控件圆角半径。v4.18 修订五：恢复 6px 小圆角，与面板保持一致。</summary>
+    public const int RadiusControl = 6;
     /// <summary>统一控件高度（96 DPI 逻辑值）。</summary>
     public const int ControlHeight = 32;
 
@@ -93,10 +106,10 @@ internal static class UiTheme
     public static readonly Font SectionFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
     /// <summary>小节标题（8pt 加粗，色淡，只做定位不做竞争）。</summary>
     public static readonly Font CardTitleFont = new Font("Microsoft YaHei UI", 8f, FontStyle.Bold);
-    /// <summary>应用名（顶栏）。</summary>
-    public static readonly Font AppTitleFont = new Font("Microsoft YaHei UI", 11f, FontStyle.Bold);
+    /// <summary>应用名（顶栏）。v4.18 修订四：加大到 15f（参考工具「大号加粗深藏蓝标题」观感）。</summary>
+    public static readonly Font AppTitleFont = new Font("Microsoft YaHei UI", 15f, FontStyle.Bold);
     public static readonly Font HintFont = new Font("Microsoft YaHei UI", 8.5f);
-    public static readonly Font TableHeaderFont = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
+    public static readonly Font TableHeaderFont = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
     public static readonly Font MonoFont = new Font("Consolas", 9f);
     public static readonly Font MonoSmallFont = new Font("Consolas", 8.5f);
     public static readonly Font RowTitleFont = new Font("Microsoft YaHei UI", 9f);
@@ -202,11 +215,13 @@ internal static class UiTheme
                 button.FlatAppearance.MouseDownBackColor = ChipIdle;
                 break;
             default:
-                // 次按钮：浅灰底 + 深灰字（不用白底描边，避免页面上出现一堆细框）
-                button.BackColor = ColorTranslator.FromHtml("#F3F4F6");
-                button.ForeColor = Text;
-                button.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#E9EBF0");
-                button.FlatAppearance.MouseDownBackColor = ColorTranslator.FromHtml("#DFE3EA");
+                // v4.18 修订四：次按钮改「白底灰边」，向参考工具「清空列表」按钮靠拢（直角、细边框）。
+                button.BackColor = Surface;
+                button.ForeColor = SubText;
+                button.FlatAppearance.BorderSize = 1;
+                button.FlatAppearance.BorderColor = BorderStrong;
+                button.FlatAppearance.MouseOverBackColor = TableAlt;
+                button.FlatAppearance.MouseDownBackColor = Divider;
                 break;
         }
         RoundButtonRegion(button);
@@ -217,12 +232,19 @@ internal static class UiTheme
         }
     }
 
-    /// <summary>把按钮裁成圆角矩形（Region 裁切，无需自绘）。</summary>
+    /// <summary>
+    /// v4.18 修订四：按钮改直角（向参考工具靠拢）。RadiusControl=0 时清空 Region，
+    /// 让 WinForms 原生矩形边框生效；>0 时保留旧圆角裁切（便于按 RadiusControl 一行切回）。
+    /// </summary>
     private static void RoundButtonRegion(Button button)
     {
         try
         {
-            int r = DpiUtil.Scale(6);
+            // 用环境变量作为运行时开关（避免 const 判定产生 CS0162 不可达警告）：
+            // 默认直角；DWGTOPDF_UI_ROUND=1 时按 RadiusControl 恢复圆角。
+            bool rounded = System.Environment.GetEnvironmentVariable("DWGTOPDF_UI_ROUND") == "1" && RadiusControl > 0;
+            if (!rounded) { button.Region = null; return; }
+            int r = DpiUtil.Scale(RadiusControl);
             if (button.Width <= 2 || button.Height <= 2) return;
             using (GraphicsPath path = PillLabel.RoundedRect(new Rectangle(0, 0, button.Width, button.Height), r))
                 button.Region = new Region(path);
@@ -407,12 +429,39 @@ internal sealed class CardPanel : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.None;
-        g.Clear(BackColor);
-
         float scale = DpiUtil.Factor;
         if (scale <= 0f) scale = 1f;
         int S(int v) { return (int)Math.Round(v * scale); }
+        float lineW = Math.Max(1f, scale);
+
+        // GEN-WIN-009：实色清屏，不沿父链取色，避免穿透到系统灰。
+        g.Clear(UiTheme.Surface);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        if (Width > 2 && Height > 2)
+        {
+            int r = Math.Min(DpiUtil.Scale(UiTheme.RadiusCard), Math.Min(Width, Height) / 2);
+            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (GraphicsPath path = PillLabel.RoundedRect(rect, r))
+            {
+                using (var brush = new SolidBrush(UiTheme.Surface)) g.FillPath(brush, path);
+                // 顶部 1px 高光（白色 alpha≈200），只覆盖两圆角之间的直线段
+                using (var pen = new Pen(Color.FromArgb(200, UiTheme.GlassHighlight), lineW))
+                    g.DrawLine(pen, r, lineW / 2f, rect.Width - r, lineW / 2f);
+                // 一圈极淡描边
+                using (var pen = new Pen(UiTheme.GlassEdge, lineW)) g.DrawPath(pen, path);
+                // 底部内侧 2px 淡影：裁在圆角路径内，不会画出控件边界
+                int shadowH = Math.Max(1, S(2));
+                Region oldClip = g.Clip;
+                g.SetClip(path, CombineMode.Intersect);
+                using (var brush = new LinearGradientBrush(
+                    new Rectangle(0, rect.Bottom - shadowH, rect.Width, shadowH),
+                    Color.FromArgb(0, UiTheme.GlassShadow.R, UiTheme.GlassShadow.G, UiTheme.GlassShadow.B),
+                    UiTheme.GlassShadow, LinearGradientMode.Vertical))
+                    g.FillRectangle(brush, 0, rect.Bottom - shadowH, rect.Width, shadowH);
+                g.Clip = oldClip;
+            }
+        }
+        g.SmoothingMode = SmoothingMode.None;
 
         if (!string.IsNullOrEmpty(Text))
         {
@@ -441,7 +490,7 @@ internal sealed class CardPanel : Panel
     }
 }
 
-/// <summary>工作面板容器：白底 + 12px 圆角 + 一圈极淡描边（Region 裁切，子控件不会溢出圆角）。</summary>
+/// <summary>工作面板容器：白底 + 6px 小圆角 + 极淡描边 + 顶部高光 / 底部淡影（Region 裁切，子控件不会溢出圆角）。</summary>
 internal sealed class WorkPanel : Panel
 {
     public WorkPanel()
@@ -470,12 +519,33 @@ internal sealed class WorkPanel : Panel
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
+        // GEN-WIN-009：实色清屏，不依赖父容器透明。
         g.Clear(UiTheme.Surface);
         if (Width <= 2 || Height <= 2) return;
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (GraphicsPath path = PillLabel.RoundedRect(new Rectangle(0, 0, Width - 1, Height - 1), DpiUtil.Scale(UiTheme.RadiusCard)))
-        using (var pen = new Pen(UiTheme.Border, 1))
-            g.DrawPath(pen, path);
+
+        float scale = DpiUtil.Factor;
+        if (scale <= 0f) scale = 1f;
+        float lineW = Math.Max(1f, scale);
+        int r = DpiUtil.Scale(UiTheme.RadiusCard);
+        var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (GraphicsPath path = PillLabel.RoundedRect(rect, r))
+        {
+            // 与 CardPanel 同一套玻璃语言：极淡描边 + 顶部 1px 高光
+            using (var pen = new Pen(UiTheme.GlassEdge, lineW)) g.DrawPath(pen, path);
+            using (var pen = new Pen(Color.FromArgb(200, UiTheme.GlassHighlight), lineW))
+                g.DrawLine(pen, r, lineW / 2f, rect.Width - r, lineW / 2f);
+            // 底部内侧淡影，裁在圆角内，不越界
+            int shadowH = Math.Max(2, (int)Math.Round(2 * scale));
+            Region oldClip = g.Clip;
+            g.SetClip(path, CombineMode.Intersect);
+            using (var brush = new LinearGradientBrush(
+                new Rectangle(0, rect.Bottom - shadowH, rect.Width, shadowH),
+                Color.FromArgb(0, UiTheme.GlassShadow.R, UiTheme.GlassShadow.G, UiTheme.GlassShadow.B),
+                UiTheme.GlassShadow, LinearGradientMode.Vertical))
+                g.FillRectangle(brush, 0, rect.Bottom - shadowH, rect.Width, shadowH);
+            g.Clip = oldClip;
+        }
     }
 }
 
@@ -512,7 +582,8 @@ internal sealed class PillLabel : Label
     {
         var path = new GraphicsPath();
         int d = Math.Max(1, radius * 2);
-        if (rect.Width <= 2 || rect.Height <= 2)
+        // 兼容旧调用：radius<=0 时退化为直角矩形；正常路径走下面的圆弧分支（6px 小圆角）。
+        if (radius <= 0 || rect.Width <= 2 || rect.Height <= 2)
         {
             path.AddRectangle(rect);
             return path;

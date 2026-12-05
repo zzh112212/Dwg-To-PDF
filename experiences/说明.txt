@@ -1,6 +1,6 @@
 ﻿DwgToPdf 工具 —— 经验库目录说明
 ==================================================
-生成：2026-10-15 | 更新：2026-10-20（工作区重组后校正）
+生成：2026-10-15 | 更新：2026-10-20（工作区重组）；2026-11-12（v4.18 修订三：48 条 / 工具脚本路径）
 规则依据：用户规则二.4（新建文件夹须配 TXT 说明：目录结构 / 文件用途 / 使用方式）
 
 一、目录定位
@@ -16,7 +16,7 @@ experiences/ 是本项目的经验沉淀区，位于工作区根：
     └─ 说明.txt            本文件
 
 lessons.md 由两部分组成：
-  ① 条目库：当前 43 条（主条目 39 条 + 附录内 PRJ-005~008 4 条），
+  ① 条目库：当前 48 条（条目库 44 条 + 附录内 PRJ-005~008 4 条），
      覆盖 GEN-WIN / GEN-TEST / GEN-GIT / GEN-DOC / PRJ 各分区；
      每条只记 问题/原因/解决 三要素，按 ID 检索。
   ② 附录「DwgToPdf 完整经验手册（v3.7 ~ v4.17 修订三 全文）」：约 3,300 行，
@@ -24,13 +24,15 @@ lessons.md 由两部分组成：
      仓库内手册为 v4.17 修订三时点存档；此后新增经验只更新 lessons.md 条目库，
      不再单独增补手册。
 
-三、使用方式（dev-lessons 技能；每次动手前必走 view）
-    cd "C:\Users\ZINOVIA\Desktop\ZZH\D\CAD\Dwg To Pdf"
-    python "C:\Users\ZINOVIA\.workbuddy-ai\skills\dev-lessons\scripts\lessons.py" view
-    python "...\lessons.py" check   # 校验格式/三要素/ID 唯一（当前应报 43 条）
-    python "...\lessons.py" toc     # 原位重建文件头目录表（勿手编目录）
-    python "...\lessons.py" stats   # 查看经验文件被查阅次数
+三、使用方式（每次动手前必走 view；脚本按自身位置定位工作区根，任意目录可执行）
+    本机 Python：C:\Users\ZINOVIA\.workbuddy\binaries\python\versions\3.11.9\python.exe
+    python 工具脚本\lessons.py view    # 查用（自动计数）
+    python 工具脚本\lessons.py check   # 校验格式/三要素/ID 唯一/目录表一致（当前应报 48 条）
+    python 工具脚本\lessons.py toc     # 原位重建文件头目录表（勿手编目录）
+    python 工具脚本\lessons.py stats   # 查看经验文件被查阅次数
   经验文件默认按工作区根 experiences/lessons.md 解析，也可 --file 指定其他路径。
+  2026-11-12：原 dev-lessons 技能脚本与规则指定 Python 3.13.12 在本机不存在，
+  已按本节规范在项目内「工具脚本\lessons.py」恢复等价实现（详见 工具脚本\说明.txt）。
 
 四、新增经验的纪律
   · 条目行格式：### GEN-XXX-001 · 标题 或 ### PRJ-005 · 标题（check 强校验）；
@@ -42,15 +44,15 @@ lessons.md 由两部分组成：
   · 改完必须跑 check 至退出码 0 再收工。
 
 五、ima 上传计划
-  lessons.md 即完整知识库（当前约 289KB，远低于 10MB 上限），计划整体上传 ima。
+  lessons.md 即完整知识库（当前约 294KB，远低于 10MB 上限），计划整体上传 ima。
   流程：preflight → check_repeated_names → create_media → COS → add_knowledge
   （执行前先确认 IMA 凭证）。上传后为一次性快照，知识库更新时重新上传覆盖。
   说明：附录标题已整体降级（章=####、节=#####），因「### 」在本文件中专用于条目行。
 
 六、相关位置
-  · 当前版本说明：Dwg-To-PDF\DwgToPdf_v4.17\说明.txt
+  · 当前版本说明：Dwg-To-PDF\DwgToPdf_v4.18\说明.txt
   · 完整手册存档：Dwg-To-PDF\DwgToPdf完整经验手册.md
   · 目录/删除规则：工作区根 目录结构说明.txt
-  · 经验技能：C:\Users\ZINOVIA\.workbuddy-ai\skills\dev-lessons\（view/check/toc/stats）
-  旧版说明提到的“Dwg-To-PDF\版本变更记录.txt”与“.planning\ 四件套”
-  在当前工作区不存在，分别以 DwgToPdf_v4.17\说明.txt 和 目录结构说明.txt 代替。
+  · 校验脚本：工作区根 工具脚本\lessons.py（view/check/toc/stats；说明见同目录 说明.txt）
+  旧版说明提到的两项现在都存在：版本变化记录为工作区根「版本变更记录.txt」，
+  交接四件套在工作区根「.planning\」（已被 .gitignore 忽略，不入库）。

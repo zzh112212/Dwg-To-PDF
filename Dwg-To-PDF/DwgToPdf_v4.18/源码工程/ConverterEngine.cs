@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,7 +11,7 @@ internal sealed partial class ConverterEngine
 {
 	// v3.0 优化：PDF 统一输出到输出文件夹下的子文件夹，与 frame_cache.json / logs 分离
 	// v4.17 及以前：固定名 "PDF文件"。
-	// v4.17 修订三：改为按模板（AppSettings.PdfFolderTemplate，默认 "PDF-HH:mm:ss"）每轮展开一次，
+	// v4.17 修订三：改为按模板（AppSettings.PdfFolderTemplate，v4.18 修订七固定为 "PDF-MM／dd／HH：mm：ss"）每轮展开一次，
 	// 使每批 PDF 归入独立文件夹；此处仅保留常量作为"缺省/兜底"名与历史引用基准。
 	internal const string PdfFolderName = "PDF文件";
 
@@ -337,14 +337,14 @@ internal sealed partial class ConverterEngine
 			if (dpi > 0)
 			{
 				log.WriteLine("[信息] 含光栅图片(IMAGE)图纸 " + names.Count + " 张（" + shown + "）："
-					+ "将改用 COM + 高清打印配置（光栅图像质量 " + dpi + "dpi）出图，单张更慢但图片清晰"
+					+ "将改用 COM + 高清打印配置（光栅图像质量 " + dpi + "dpi / 矢量质量 " + PrintQuality.ResolveVectorDpi(dpi, print != null ? print.VectorQualityDpi : PrintQuality.VectorDpiDefault) + "dpi）出图，单张更慢但图片清晰"
 					+ "（accoreconsole 的 -EXPORT 不认打印质量，会把图片压到 ~26-44dpi）。");
 			}
 			else
 			{
 				log.WriteLine("[提示] 含光栅图片图纸 " + names.Count + " 张（" + shown + "）："
-					+ "当前未开启高清出图；若打印时图片发虚，可在「设置」中把"
-					+ "\"含图片图纸的高清出图\"设为 4800dpi 重转（该类图纸会改走 COM，单张更慢）。");
+					+ "当前未开启高清出图（光栅质量=关闭）；若打印时图片发虚，可在「设置 → 图像质量」把"
+					+ "\"光栅质量\"设为 2400/4800dpi 重转（该类图纸会改走 COM，单张更慢）。");
 			}
 			// v4.15：光栅图片**外部文件缺失**的图纸单独告知（用户可感知，避免"为什么这张没变清晰"）
 			// 依据（2026-09-16 实测）：这类图纸走 COM 打印会输出空白页，故自动改回常规通道；
@@ -523,7 +523,7 @@ internal sealed partial class ConverterEngine
 			Directory.CreateDirectory(outputFolder);
 			// v4.17 修订三：PDF 子文件夹名按模板「每轮展开一次」——以**本轮开始时刻**（RunFiles 传入的
 			// print.RunStartedAt，取不到则用当前时刻）展开 AppSettings.PdfFolderTemplate
-		// （默认 "PDF-HH:mm:ss" → PDF-10：30：15，全角冒号；Windows 文件名不允许半角冒号），
+		// （默认 PDF-MM／dd／HH：mm：ss → PDF-12／05／16：45：30；分隔符用全角，Windows 不允许半角 / 与 :），
 			// 使每批 PDF 各自归入独立文件夹、互不覆盖。
 			// 同一秒内再次转换时自动追加 -2、-3（用户确认的语义：绝不与已有批合并）。
 			_pdfSubFolder = ResolvePdfSubFolder(outputFolder,
