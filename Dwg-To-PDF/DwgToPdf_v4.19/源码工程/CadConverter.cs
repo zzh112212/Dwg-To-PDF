@@ -84,8 +84,22 @@ internal sealed partial class CadConverter
             var before = ComStarter.AcadProcessIds();
             _app = ComStarter.StartNewInstance();
             // v3.4：登记工具自启实例 PID（用户点"停止"时可强制结束；正常 Shutdown 后注销）
-            _ownedAcadPids = ComStarter.AcquireAndRegisterNewAcadPids(before, 4000);
-            if (_ownedAcadPids.Count == 0) _ownsInstance = false;
+            // v4.19 修订版（2026-12-05）：窗口 4s → 30s。原来 4 秒内没抓到新 acad 进程就判定
+            // "不是我的实例"，静默降级为附加模式，**随之硬超时失效**（附加模式只能协作式超时，
+            // COM 阻塞期间打不断）。实测 AutoCAD 冷启常需 8~12s（8 路并发时更久），
+            // 于是「页面设置 48s / 等落盘 58s」这类卡死完全不受 ConvertTimeoutSeconds 约束。
+            // 这里延长窗口并显式告警，宁可多等几秒也要拿到"可杀"的归属权。
+            _ownedAcadPids = ComStarter.AcquireAndRegisterNewAcadPids(before, ComStarter.OwnedPidWindowMs);
+            if (_ownedAcadPids.Count == 0)
+            {
+                _ownsInstance = false;
+                try
+                {
+                    BgLogger.Warn("COM 兜底未能在 30 秒内捕获自启 acad 进程，已降级为附加模式："
+                        + "本实例不再计入工具归属，转换超时只能等待返回后判定（硬超时失效）");
+                }
+                catch { }
+            }
         }
 
         _appLate = new Late(_app);

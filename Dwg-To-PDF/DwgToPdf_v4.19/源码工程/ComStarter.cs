@@ -14,6 +14,11 @@ namespace DwgToPdf.Batch;
 /// </summary>
 internal static class ComStarter
 {
+    /// <summary>v4.19 修订版：等待「新 acad 进程出现」的窗口。
+    /// 这个窗口决定 `CadConverter.OwnsInstance`，进而决定 COM 转换有没有硬超时：
+    /// 窗口过短 → 冷启慢的机器抓不到 PID → 静默降级为附加模式 → 超时失效（实测 4s 必失败）。</summary>
+    public const int OwnedPidWindowMs = 30000;
+
     // 覆盖 AutoCAD 2018 ~ 2026 全系版本，从高到低排列，最后才用通用 ProgID 兜底。
     // 注意：AutoCAD 版本 与 R 版本/ProgID 对应关系见 BGLogger.DetectEnvironment()。
     private static readonly string[] CandidateProgIds = new string[10]

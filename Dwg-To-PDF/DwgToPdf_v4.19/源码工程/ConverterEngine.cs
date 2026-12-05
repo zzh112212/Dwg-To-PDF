@@ -67,7 +67,18 @@ internal sealed partial class ConverterEngine
 		Dictionary<string, FrameCache.Entry> frameSnapshot, bool accoreSetup, int plotWorkers)
 	{
 		if (plotFiles == null || plotFiles.Count == 0) return;
-		int workers = Math.Max(1, Math.Min(plotWorkers, plotFiles.Count));
+		// v4.19 修订版（动态并发）：plotWorkers 参数现在的语义是**总槽位**，不再等于线程并发数。
+		// 线程按槽位数量开，实际同时出图的张数由 WeightedGate 按每张的权重决定：
+		// 小图纸占 1 槽 → 最多「槽位」张同时跑；大图纸占 HeavyWeight 槽 → 等效并发恒为 8 路。
+		int slots = Math.Max(1, plotWorkers);
+		int heavyWeight = SmartConcurrency.HeavyWeight(slots);
+		var plotGate = new WeightedGate(slots);
+		if (log != null)
+		{
+			log.WriteLine("出图动态并发: 总槽位 " + slots + "，大图纸(≥" + SmartConcurrency.HeavySizeMb.ToString("0.##") + "MB) 占 "
+				+ heavyWeight + " 槽 → 等效 " + (slots / heavyWeight) + " 路；小图纸占 1 槽 → 最多 " + slots + " 路");
+		}
+		int workers = Math.Max(1, Math.Min(slots, plotFiles.Count));
 		int[] waitNext = new int[1]; // 共享原子计数器：出图动态任务池
 		// v4.19：错峰时长**保持 v4.18 的 800ms**，不改（并发相关参数一律不动，经验库已定 8 路/800ms 为基线）。
 		// 仅保留环境变量注入钩子，便于以后单独标定（DWGTOPDF_STAGGER_MS，0 表示不错峰）。
@@ -84,23 +95,32 @@ internal sealed partial class ConverterEngine
 			int wi = i;
 			Thread thread = new Thread((ThreadStart)delegate
 			{
-				WorkerLoopV3(wi, waitNext, plotFiles, total, outputFolder, progress, booted, stat, log, tight, print, accore, tmpDir, marginMm, copies, commonRoot, frameSnapshot, accoreSetup);
+				WorkerLoopV3(wi, waitNext, plotFiles, total, outputFolder, progress, booted, stat, log, tight, print, accore, tmpDir, marginMm, copies, commonRoot, frameSnapshot, accoreSetup, plotGate, heavyWeight);
 			});
 			thread.SetApartmentState(ApartmentState.STA); // 兜底 COM 需要 STA
 			thread.IsBackground = true;
 			list.Add(thread);
 		}
+		// v4.19 修订版：错峰改为「按批启动总预算分摊」，不再每线程固定 staggerMs。
+		// 原来 800ms × 线程数是**固定串行开销**：8 路 = 5.6s/批，全量 6 批就吃掉约 33s；
+		// 动态并发把线程数抬到 16 后若不改，固定开销翻到 12.8s/批，会把并发收益全吃掉。
+		// 这里把「(8-1) × 800ms = 5.6s」当作每批启动预算恒定不变，线程越多每线程越短：
+		//   8 路 → 800ms（与 v4.18 完全一致，经验库基线不变）；16 路 → 373ms。
+		int staggerBudgetMs = staggerMs * (SmartConcurrency.HeavyParallel - 1);
+		int perThreadMs = list.Count > 1 ? Math.Max(0, staggerBudgetMs / (list.Count - 1)) : 0;
 		for (int i = 0; i < list.Count; i++)
 		{
-			if (i > 0)
-			{
-				if (staggerMs > 0) Thread.Sleep(staggerMs); // 错开冷启动，避免多个 accoreconsole 同时争抢
-			}
+			if (i > 0 && perThreadMs > 0) Thread.Sleep(perThreadMs); // 错开冷启动，避免多个 accoreconsole 同时争抢
 			list[i].Start();
 		}
 		foreach (Thread item in list)
 		{
 			item.Join();
+		}
+		if (log != null)
+		{
+			log.WriteLine("出图动态并发收尾: 本次峰值占用 " + plotGate.PeakUsed + " / " + slots + " 槽（"
+				+ plotFiles.Count + " 张）");
 		}
 	}
 
@@ -680,11 +700,14 @@ internal sealed partial class ConverterEngine
 			}
 			// v3.9：阶段条第 1 段"准备"（定位 Core Console、建目录、统计缓存等）
 			ReportPhase(progress, RunPhase.Prepare, total, "正在准备：定位 AutoCAD Core Console、创建输出目录…");
-			int plotWorkers = SmartConcurrency.PlotWorkers(total);
+			// v4.19 修订版（动态并发）：这里取的是**总槽位**，不是线程并发数；
+			// 线程按槽位开，每张图纸再按体积申请 1~N 槽，大图纸等效仍是 8 路。
+			int plotWorkers = SmartConcurrency.PlotSlots(total);
 			int[] booted = new int[1];
 			int[] stat = new int[2];
 			runStatRef = stat;   // v4.15：供 finally 落盘运行历史
-			log.WriteLine("出图并行会话数(CPU自适应,上限8): " + plotWorkers);
+			log.WriteLine("出图动态并发: 总槽位 " + plotWorkers + "（CPU 自适应，上限 " + SmartConcurrency.PlotSlotsMax
+				+ "）；大图纸等效 " + (plotWorkers / SmartConcurrency.HeavyWeight(plotWorkers)) + " 路");
 			log.WriteLine("打印方式: " + (tight ? "贴边(不留白边)" : "常规(居中)") + "；配色: " + (print != null ? PrintOptions.Describe(print.Mode) : "黑白"));
 			log.WriteLine("运行模式: " + ConvertProfile.Describe(profile.Mode) + (profile.IsCompany ? "（公司版模板库识别）" : ""));
 			// v4.5：记录 PDF 输出结构模式（用户在「设置」中选择）

@@ -1042,3 +1042,10 @@
      · MainForm/SettingsForm 应用主题；布局结构、事件、引擎逻辑不变。
      · 发布 exe 201,216 B / md5 c85ac92e85aa1c374a0947573050ecad；版本号仍 v4.17。
 ================================================================
+  v4.19 修订版（2026-12-05）新增/改动：
+    · 新增 PlotGate.cs —— 加权并发槽位闸门（动态并发的执行体）；
+    · Concurrency.cs 新增 PlotSlotsMax=16 / HeavyParallel=8 / HeavySizeMb=0.5 与
+      PlotSlots() / HeavyWeight() / SlotWeight()；
+    · ConverterEngine 出图池按「总槽位」开线程、错峰按每批总预算分摊；
+    · ComStarter.OwnedPidWindowMs=30000（自启实例 PID 捕获窗口 4s→30s，恢复 COM 硬超时）。
+    自测断言 160 → 181 条。

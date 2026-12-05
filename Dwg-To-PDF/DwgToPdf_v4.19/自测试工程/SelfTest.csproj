@@ -52,6 +52,8 @@
     <Compile Include="..\源码工程\RasterPlotterFactory.cs" Link="src\RasterPlotterFactory.cs" />
     <Compile Include="..\源码工程\FrameTemplateLibrary.cs" Link="src\FrameTemplateLibrary.cs" />
     <Compile Include="..\源码工程\Concurrency.cs" Link="src\Concurrency.cs" />
+    <!-- v4.19 修订版：动态并发的加权槽位闸门 -->
+    <Compile Include="..\源码工程\PlotGate.cs" Link="src\PlotGate.cs" />
     <!-- v4.3：质量审查多元化（PDF 页尺寸+内容流+文件大小综合） -->
     <Compile Include="..\源码工程\PdfContentCheck.cs" Link="src\PdfContentCheck.cs" />
     <!-- v4.5：失败原因分类（仅日志摘要，CSV 报告已移除） -->

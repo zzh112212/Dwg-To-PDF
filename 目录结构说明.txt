@@ -428,7 +428,7 @@ Dwg-To-PDF\
 │  │  └─ …（其余 .cs、extframe*.lsp、公司图框标准库.json 同 v4.18）
 │  ├─ 自测试工程\                SelfTest（默认断言 160 条）
 │  └─ DWG TO PDF_v4.19\          交付物
-│     · DwgToPdf.exe（252,416 B；md5 e3323bf50c1937946980562a1ffd6046）
+│     · DwgToPdf.exe（254,976 B；md5 0f9664220d1361e924064386aa9c4235）
 │     · plotdirect.lsp           【必须随 exe 分发，缺它单会话出图会失败】
 │     · extframe.lsp / extframe_company.lsp / 公司图框标准库.json / DwgToPdf.exe.config
 │     · 运行说明.txt（用户文档，新增十九节）
@@ -455,3 +455,28 @@ Dwg-To-PDF\
   · 项目根 全量对比报告_v4.19.txt —— v4.19 与 v4.18 的全量（171 张）对拍报告：
     总账与分组耗时、输出一致性证据、4 张不确定图纸的两遍复测数据、复现命令。
     该文件是"性能结论"的唯一出处，改性能相关描述时以它为准。
+十三、v4.19 修订版（2026-12-05）源码与交付目录增量
+
+  一、源码工程新增 / 改动
+
+    源码工程\PlotGate.cs                   （新增）加权并发槽位闸门 WeightedGate
+    源码工程\Concurrency.cs                （改）新增 PlotSlotsMax / HeavyParallel / HeavySizeMb
+                                                与 PlotSlots / HeavyWeight / SlotWeight
+    源码工程\ConverterEngine.cs            （改）LaunchPlotWorkers 改按「总槽位」开线程、
+                                                错峰改按每批总预算分摊、日志加动态并发两行
+    源码工程\ConverterEngine.Plot.cs       （改）WorkerLoopV3 取件后申请槽位，try/finally 归还
+    源码工程\ComStarter.cs                 （改）新增 OwnedPidWindowMs = 30000
+    源码工程\CadConverter.cs               （改）自启实例 PID 捕获窗口 4s → 30s，降级时告警
+    自测试工程\Program.cs                  （改）新增 21 条断言（v4.19r 前缀），累计 181 条
+    自测试工程\SelfTest.csproj             （改）加入 PlotGate.cs 链接
+
+  二、交付目录
+
+    DWG TO PDF_v4.19\DwgToPdf.exe          254,976 B / md5 0f9664220d1361e924064386aa9c4235
+    DWG TO PDF_v4.19\plotdirect.lsp        未变（md5 cac872d5229d1e67a35c24ecb850dbe6），
+                                           必须与 exe 同目录
+
+  三、运行期数据不变
+
+    图框缓存仍为 %APPDATA%\DwgToPdf\cache\frame_cache.json（单文件、5000 条 LRU 上限）。
+    本版不新增任何设置项，SettingsRevision 仍为 4。

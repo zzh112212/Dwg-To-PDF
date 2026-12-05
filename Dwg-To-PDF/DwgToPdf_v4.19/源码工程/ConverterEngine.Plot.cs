@@ -98,7 +98,7 @@ internal sealed partial class ConverterEngine
 	private void WorkerLoopV3(int wi, int[] next, List<string> files, int total, string outputFolder,
 		IProgress<ProgressUpdate> progress, int[] booted, int[] stat, LogWriter log,
 		bool tight, PrintOptions print, string accore, string tmpDir, double marginMm, Dictionary<string, string> copies, string commonRoot,
-		Dictionary<string, FrameCache.Entry> frameSnapshot, bool accoreSetup)
+		Dictionary<string, FrameCache.Entry> frameSnapshot, bool accoreSetup, WeightedGate plotGate, int heavyWeight)
 	{
 		OleMsgFilter.Install();
 		var plotter = new PlotSession(accore);
@@ -117,6 +117,16 @@ internal sealed partial class ConverterEngine
 			if (idx >= files.Count) break;
 			// v4.3：阶段1 已判失败（图框问题）的文件跳过（progress 已在阶段1 报 Failed）
 			if (_frameRejectedPaths.Contains(files[idx])) continue;
+			// v4.19 修订版（动态并发）：按图纸体积申请加权槽位 —— 小图纸 1 槽、大图纸 heavyWeight 槽。
+			// 只有拿到槽位才允许起 accoreconsole，从而把"同时出图的张数"控制在预算内：
+			// 小图纸可以吃满全部槽位，大图纸自动回落到 总槽位/权重（=8 路）。
+			int slotWeight = SmartConcurrency.SlotWeight(files[idx], heavyWeight);
+			if (plotGate != null && !plotGate.Acquire(slotWeight, delegate { return _cancelRequested; }))
+			{
+				break;   // 等槽位期间被取消
+			}
+			try
+			{
 		if (_cancelRequested)
 		{
 			log.WriteLine("[取消] " + Path.GetFileNameWithoutExtension(files[idx]) + " —— 用户停止");
@@ -575,6 +585,13 @@ internal sealed partial class ConverterEngine
 				{
 					// v4.12：长时转换提醒已删除（原 v4.8 需求③ 的 slowTimer 释放逻辑一并移除）
 				}
+			}
+			finally
+			{
+				// v4.19 修订版（动态并发）：成功 / 失败 / 跳过 / 取消，任何出口都必须归还槽位，
+				// 否则占用不释放会把其他 worker 永久堵死（表现为批量卡在中途不动）。
+				if (plotGate != null) plotGate.Release(slotWeight);
+			}
 		}
 		// v3.4：worker 收尾统一关闭兜底复用实例（避免每文件冷启动；仅关工具自启实例）
 		if (fallbackConv != null && fallbackConv.OwnsInstance)

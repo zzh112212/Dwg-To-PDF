@@ -1248,6 +1248,54 @@ Assertion.True(mgScr.Contains("extframe_company.lsp") && mgScr.Contains("extfram
 Assertion.True(mgScr.Contains("DWG TO PDF.pc3") && mgScr.Contains("monochrome.ctb"), "v4.19 merged script carries plotter/ctb");
 Assertion.True(mgScr.TrimEnd().EndsWith("Y"), "v4.19 merged script answers QUIT with Y (never writes source dwg)");
 Assertion.True(mgScr.Contains("\"1\" \"0\" 0 1"), "v4.19 merged script passes blockflag/extra/lineweight/company");
+
+// ---- v4.19 修订版：动态并发（加权槽位）+ COM 超时窗口修复 ----
+int cpuN = Environment.ProcessorCount;
+Assertion.True(DwgToPdf.Batch.SmartConcurrency.PlotSlots(int.MaxValue) == Math.Min(cpuN, 16), "v4.19r slots 充足→min(cpu,16)");
+Assertion.True(DwgToPdf.Batch.SmartConcurrency.PlotSlots(3) == Math.Min(cpuN, Math.Min(3, 16)), "v4.19r slots 文件数3→3");
+Assertion.True(DwgToPdf.Batch.SmartConcurrency.HeavyWeight(16) == 2, "v4.19r 16 槽 → 大图纸权 2（等效 8 路）");
+Assertion.True(DwgToPdf.Batch.SmartConcurrency.HeavyWeight(8) == 1, "v4.19r 8 槽 → 大图纸权 1（等价旧行为）");
+Assertion.True(DwgToPdf.Batch.SmartConcurrency.HeavyWeight(12) == 2, "v4.19r 12 槽 → 大图纸权 2");
+Assertion.True(DwgToPdf.Batch.SmartConcurrency.HeavyWeight(1) == 1, "v4.19r 单槽 → 权 1");
+Assertion.True(DwgToPdf.Batch.SmartConcurrency.HeavyThresholdBytes() == 524288L, "v4.19r 大小图纸阈值 = 0.5MB");
+
+string gateTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "gate_" + Guid.NewGuid().ToString("N"));
+System.IO.Directory.CreateDirectory(gateTmp);
+try
+{
+    string smallDwg = System.IO.Path.Combine(gateTmp, "s.dwg");
+    string bigDwg = System.IO.Path.Combine(gateTmp, "b.dwg");
+    System.IO.File.WriteAllBytes(smallDwg, new byte[1024]);
+    System.IO.File.WriteAllBytes(bigDwg, new byte[600 * 1024]);
+    Assertion.True(DwgToPdf.Batch.SmartConcurrency.SlotWeight(smallDwg) == 1, "v4.19r 小图纸占 1 槽");
+    Assertion.True(DwgToPdf.Batch.SmartConcurrency.SlotWeight(bigDwg) == 2, "v4.19r 大图纸占 2 槽");
+    Assertion.True(DwgToPdf.Batch.SmartConcurrency.SlotWeight(bigDwg, 1) == 1, "v4.19r 权重1时不区分大小");
+    Assertion.True(DwgToPdf.Batch.SmartConcurrency.SlotWeight(null) == 1, "v4.19r 空路径不惩罚→1 槽");
+}
+finally
+{
+    try { System.IO.Directory.Delete(gateTmp, true); } catch { }
+}
+
+var gate = new DwgToPdf.Batch.WeightedGate(16);
+int gateGot = 0;
+for (int i = 0; i < 16; i++) if (gate.Acquire(1, delegate { return false; })) gateGot++;
+Assertion.True(gateGot == 16 && gate.Used == 16, "v4.19r 小图纸可吃满 16 槽");
+Assertion.True(!gate.Acquire(1, delegate { return true; }), "v4.19r 槽满时取消→立即返回 false");
+Assertion.True(gate.Used == 16, "v4.19r 未拿到槽不改变占用");
+gate.Release(16);
+Assertion.True(gate.Used == 0, "v4.19r 归还后占用归零");
+bool big1 = gate.Acquire(8, delegate { return false; });
+bool big2 = gate.Acquire(8, delegate { return false; });
+Assertion.True(big1 && big2 && gate.Used == 16, "v4.19r 两个大任务占满 16 槽（等效 2 个权重8）");
+Assertion.True(gate.PeakUsed == 16, "v4.19r 峰值占用被记录");
+gate.Release(8); gate.Release(8);
+Assertion.True(gate.Used == 0, "v4.19r 大任务归还后占用归零");
+var tiny = new DwgToPdf.Batch.WeightedGate(2);
+Assertion.True(tiny.Slots == 2 && tiny.Acquire(9, delegate { return false; }), "v4.19r 权重超总槽被截断而非死锁");
+tiny.Release(9);
+Assertion.True(tiny.Used == 0, "v4.19r 截断权重按截断值归还");
+Assertion.True(DwgToPdf.Batch.ComStarter.OwnedPidWindowMs == 30000, "v4.19r COM 归属捕获窗口 30s（硬超时不再静默失效）");
         }
 
         private static void TestFrameTemplateLibrary()
