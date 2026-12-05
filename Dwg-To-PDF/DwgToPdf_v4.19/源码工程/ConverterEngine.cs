@@ -69,10 +69,9 @@ internal sealed partial class ConverterEngine
 		if (plotFiles == null || plotFiles.Count == 0) return;
 		int workers = Math.Max(1, Math.Min(plotWorkers, plotFiles.Count));
 		int[] waitNext = new int[1]; // 共享原子计数器：出图动态任务池
-		// v4.19：冷启动错峰时长可注入（DWGTOPDF_STAGGER_MS）。原 800ms（v4.14 保守值）在 8 路时
-		// 累加就是 5.6s 固定串行开销；单会话出图把进程启动次数减半后实测 300ms 与 0ms 差异 <1s，
-		// 取 300ms 兼顾"不同时抢 CPU"与固定开销。
-		int staggerMs = 300;
+		// v4.19：错峰时长**保持 v4.18 的 800ms**，不改（并发相关参数一律不动，经验库已定 8 路/800ms 为基线）。
+		// 仅保留环境变量注入钩子，便于以后单独标定（DWGTOPDF_STAGGER_MS，0 表示不错峰）。
+		int staggerMs = 800;
 		try
 		{
 			string envStagger = Environment.GetEnvironmentVariable("DWGTOPDF_STAGGER_MS");

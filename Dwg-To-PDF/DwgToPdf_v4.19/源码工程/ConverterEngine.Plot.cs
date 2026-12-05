@@ -404,9 +404,15 @@ internal sealed partial class ConverterEngine
 							AddRecord(new ConvertRecord { Index = idx, DwgPath = src, Status = ItemStatus.Cancelled, Reason = "已停止", Seconds = fileSw.Elapsed.TotalSeconds });
 							continue;
 						}
-						if (NoComFallback)      // v3.2 自测：跳过 COM 兜底，直接判失败（假 dwg 冒烟专用）
+						// v4.19 修订：图框问题必须与阶段1 同一判定——判失败、绝不回退 COM。
+						// 漏这个闸门的后果（全量 171 张实测）：会话内识别判「图框问题」的图纸仍被拖去 COM，
+						// 单张耗时 70s（COM 页面设置 48~51s + 等 PDF 落盘 56~58s），还会把「模型空间并排多图」
+						// 误出一张 4A0（1682×2378mm）巨幅 PDF 当成功——H77 组因此 +415%。
+						bool frameRejected = _frameRejectedPaths.Contains(src);
+						if (NoComFallback || frameRejected)      // v3.2 自测跳过 COM 兜底；图框问题同样不回退
 						{
-							log.WriteLine("[信息] " + name + " —— Core Console 出图失败(" + reason + ")，自测模式跳过 COM 兜底");
+							log.WriteLine("[信息] " + name + " —— Core Console 出图失败(" + reason + ")，"
+								+ (frameRejected ? "图框问题判失败、不回退 COM（重试必然复现）" : "自测模式跳过 COM 兜底"));
 						}
 						else
 						{

@@ -11,10 +11,12 @@ namespace DwgToPdf.Batch
     {
         public const int RecognitionMax = 12;
         public const int PrepMax = 4;
-        /// <summary>v4.19：8 → 12。单会话出图后每张只剩一次冷启，出图段成为唯一瓶颈，
-        /// 本机（i7-13650HX 14C/20T）实测 56 张：8 路 28.6s / 10 路 26.6s / **12 路 26.2s** / 16 路 26.9s。
+        /// <summary>v4.19：出图并发**保持 8 路，不调高**。
+        /// 经验库（第 4 章 / 第 10 章 10.3.2）已实测：8 路是最优点，8→12 无差异甚至回退，
+        /// 并发过高会卡死、且大图纸（A0/A1 重图）在 12 路下争抢明显反而更慢
+        /// （本机全量 171 张实测：12 路 203.0s vs 8 路见 v4.19 报告）。
         /// 仍以 CPU 线程数为上限（Clamp），低核机器不会超配。</summary>
-        public const int PlotMax = 12;
+        public const int PlotMax = 8;
         public const int FallbackMax = 4;
 
         public static int RecognitionWorkers(int fileCount) => Clamp(fileCount, EnvMax("DWGTOPDF_RECOG_WORKERS", RecognitionMax));

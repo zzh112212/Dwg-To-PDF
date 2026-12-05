@@ -596,7 +596,7 @@
 
   ── 交付指纹 ──
    交付 exe：Dwg-To-PDF\DwgToPdf_v4.19\DWG TO PDF_v4.19\DwgToPdf.exe
-   252,416 B；md5 f34f791f94ae32e3ecb018f9a12e1ffe（与 源码工程\bin\Release\net48 一致）。
+   252,416 B；md5 e3323bf50c1937946980562a1ffd6046（与 源码工程\bin\Release\net48 一致）。
    交付目录新增 plotdirect.lsp，必须随 exe 一起分发，缺它单会话出图会失败。
 
   ── 六项改动 ──
@@ -621,14 +621,15 @@
    4) 图框缓存迁 %APPDATA%\DwgToPdf\cache\frame_cache.json（单文件、跨输出目录共享），
       Version 8→9（Entry 增 lru），写入改合并 + 超 5000 条按 LRU 淘汰，不再每轮删除；
       输出目录里的旧 frame_cache.json 只清理、不迁移。
-   5) 并发上限 8→12（Concurrency.PlotMax；仍 Clamp 到 CPU 线程数），冷启动错峰
-      800ms→300ms（DWGTOPDF_STAGGER_MS 可调）。
+   5) 并发与错峰**保持 v4.18 基线不动**：PlotMax 仍为 8 路（经验库第 4/10 章已证 8 路最优，
+      8→12 无差异、过高会卡死），冷启动错峰仍 800ms（DWGTOPDF_STAGGER_MS 仅作注入钩子）。
+      动态并发（小文件放大 / 大文件 8 路）列为 v4.19 修订版方向。
    6) 设置结构版本 3→4 分段迁移：rev<4 的老配置质检落「关」、合并会话开；rev4 不再覆盖。
 
   ── 关键文件 ──
    MergedPlotSession.cs（单会话编排）、plotdirect.lsp（会话内识别+出图脚本）、
    FrameCache.cs（%APPDATA% 单文件 + lru + 5000 上限）、
-   PdfContentCheck.cs（CheckLevel 三档）、Concurrency.cs（PlotMax=12）。
+   PdfContentCheck.cs（CheckLevel 三档）、Concurrency.cs（PlotMax=8，未改）。
 
   ── 三条实测坑（维护者必读）──
    1) .out 首行是 EXTENT| 全图范围，真图框在其后的 x0 y0 x1 y1|层|来源 行；
@@ -647,3 +648,12 @@
    主工程 + SelfTest 编译 0 警告 0 错误；默认 160 条断言全 PASS（ALL TESTS PASSED）。
    实测三档 0 失败；大批 56 张 −42%（45.1s → 26.3s）；输出 70/74 逐字节一致，
    4 张差异经复测为图纸本身不确定（v4.18 自身两遍长度不同）。
+
+  ── 全量对拍（v4.19 vs v4.18，2026-12-05）──
+   语料 171 张（H47 19 / H77 38 / P32R 15 / PISCES 56 / 模板 40 / 问题图纸 3），
+   冷缓存、8 路出图、800ms 错峰：v4.18 127.2s → v4.19 86.6s，**快 31.9%**。
+   两版均 169 张成功、同样 2 张失败（图框问题）；169 张共有 PDF 的纸张与页数 0 处不同。
+   本轮同时修复一处回归：合并会话判「图框问题」时错误回退 COM（单张白跑 70s、还产出
+   不该收的 4A0 巨幅 PDF），修好后 H77 组 154.9s → 21.9s、全量 216.5s → 86.6s。
+   并发与错峰按经验库保持 8 路 / 800ms 不动。
+   详见 项目根 全量对比报告_v4.19.txt。

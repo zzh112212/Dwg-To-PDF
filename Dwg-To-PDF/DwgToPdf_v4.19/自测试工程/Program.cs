@@ -993,8 +993,8 @@ namespace DwgToPdf.SelfTest
             int cpu = Environment.ProcessorCount;
             // v3.4：识别上限 8→12（accoreconsole 轻量；上限取 min(cpu,12)）
             Assertion.True(DwgToPdf.Batch.SmartConcurrency.RecognitionWorkers(999) == Math.Min(cpu, 12), "Recognition 充足→min(cpu,12)");
-            // v4.19：出图上限 8→12（单会话后出图成唯一瓶颈；本机 56 张实测 12 路最优）
-            Assertion.True(DwgToPdf.Batch.SmartConcurrency.PlotWorkers(999) == Math.Min(cpu, 12), "Plot 充足→min(cpu,12)");
+            // v4.19：出图上限**保持 8**（经验库已证 8 路最优；12 路在重图纸上回退）
+            Assertion.True(DwgToPdf.Batch.SmartConcurrency.PlotWorkers(999) == Math.Min(cpu, 8), "Plot 充足→min(cpu,8)");
             Assertion.True(DwgToPdf.Batch.SmartConcurrency.PrepWorkers(999) == Math.Min(cpu, 4), "Prep 充足→min(cpu,4)");
             Assertion.True(DwgToPdf.Batch.SmartConcurrency.PlotWorkers(3) == Math.Min(3, Math.Min(cpu, 8)), "Plot 文件数3 → 3");
             Assertion.True(DwgToPdf.Batch.SmartConcurrency.PrepWorkers(2) == Math.Min(2, Math.Min(cpu, 4)), "Prep 文件数2 → 2");
