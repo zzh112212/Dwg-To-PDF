@@ -596,7 +596,7 @@
 
   ── 交付指纹 ──
    交付 exe：Dwg-To-PDF\DwgToPdf_v4.19\DWG TO PDF_v4.19\DwgToPdf.exe
-   254,976 B；md5 0f9664220d1361e924064386aa9c4235（与 源码工程\bin\Release\net48 一致）。
+   253,952 B；md5 a7b554965c69b0596dfd842f042958bf（与 源码工程\bin\Release\net48 一致）。
    交付目录新增 plotdirect.lsp，必须随 exe 一起分发，缺它单会话出图会失败。
 
   ── 六项改动 ──
@@ -617,7 +617,7 @@
       迟到复核放宽为「文件存在即成功」；低=体积 + 尾部 %%EOF；高=原 5 项全查。
       设置「出图样式」页改三分段；「质量与输出」页阈值说明补「质检为「关」时…」一句。
    3) 设置「质量与输出」页新增末行「识别与出图合并」（开关文字「合并识别与出图（更快）」），
-      默认开，对应 AppSettings.MergeSession；关闭即回退两段式。
+      默认开；v4.19 修订九 起该开关已删除、功能固定开启（详见第二十节）。
    4) 图框缓存迁 %APPDATA%\DwgToPdf\cache\frame_cache.json（单文件、跨输出目录共享），
       Version 8→9（Entry 增 lru），写入改合并 + 超 5000 条按 LRU 淘汰，不再每轮删除；
       输出目录里的旧 frame_cache.json 只清理、不迁移。
@@ -640,8 +640,7 @@
       （有则替换、无则追加），与既有的着色打印修复保持一致。
 
   ── 回退开关 ──
-   · 设置「质量与输出」→ 关闭「识别与出图合并」；
-   · 或环境变量 DWGTOPDF_SPLIT_SESSION=1（强制两段式）；
+   · 环境变量 DWGTOPDF_SPLIT_SESSION=1（强制两段式；v4.19 修订九 起设置里已无开关）；
    · DWGTOPDF_COM_SHADE=1 仍恢复 G76≥3 走 COM 的旧行为。
 
   ── 验证 ──
@@ -701,3 +700,45 @@
   · 新增 源码工程\PlotGate.cs（加权槽位闸门）；改动 Concurrency.cs、ConverterEngine.cs、
     ConverterEngine.Plot.cs、ComStarter.cs、CadConverter.cs。
   · 自测断言 160 → 181 条全 PASS；两工程 0 警告 0 错误。
+
+二十、v4.19 修订九（2026-12-07）：删除「识别与出图合并」开关，合并固定开启
+
+  用户原话：「这个开关没必要显示了，默认开就行了，不必要保留原程序」。
+
+  ── 为什么删 ──
+   合并是纯优化，没有生产场景需要关掉：
+   · 开（合并）：一张图只在同一个 accoreconsole 会话里跑「识别 → 选纸 → 页面设置 → -EXPORT」，
+     冷启 1 次；
+   · 关（两段式）：阶段1 用 12 路批量识别写缓存，阶段3 再冷启一次出图，冷启 2 次；
+   · 两者输出逐字节一致、判定规则一致（图框不合格仍是终态，不回退 COM）。
+   全量 171 张：v4.18（两段式）127.2s → v4.19（合并）86.6s，−31.9%。
+   注意这是版本间对比，含「质检默认关」「图框缓存搬 %APPDATA%」等配套改动，不是开关单项 A/B。
+   反向代价（如实说明）：关掉时识别是独立阶段可跑 12 路，合并后被出图并发约束（8 路 / 16 槽）；
+   但实测净效果仍是合并更快——识别本身很快，冷启才是大头。
+
+  ── 改了什么（7 个文件）──
+   · AppSettings.cs：删 MergeSession 字段、迁移赋值、JSON 读写三处；旧配置里的
+     "MergeSession"（true/false）一律忽略。SettingsRevision 仍为 4（删字段向后兼容，无需迁移）。
+   · PrintOptions.cs：删 MergeSession 属性。
+   · ConverterEngine.cs / ConverterEngine.Plot.cs：判据去掉 print.MergeSession && ，只剩
+     贴边(M=0)、RasterImageDpi>0、DWGTOPDF_COM_SHADE=1、DWGTOPDF_SPLIT_SESSION=1 四种真实条件。
+   · MainForm.cs：删 PrintOptions 透传那一行。
+   · SettingsForm.cs：删控件 / tooltip / 读写两处 / 不再使用的 tipQ；「质量与输出」页行数 8 → 7
+     （heights 数组与 RowStyles 必须同步，否则整行被压扁）。
+   · 自测试工程\Program.cs：改写 3 条断言——新增「AppSettings 与 PrintOptions 都不再有
+     MergeSession 属性」「旧配置的键不再被写出」，质检迁移断言保留。
+
+  ── 刻意没删的 ──
+   两段式代码保留。贴边打印、光栅高清出图、DWGTOPDF_COM_SHADE=1 这三种本来就必须走它
+   （要 COM 页面设置或专用 pc3），删掉会直接出不了图。删的只是「用户可切换」这一层。
+
+  ── 回退方式（只剩环境变量）──
+   DWGTOPDF_SPLIT_SESSION=1 —— 强制两段式，用于隔离排查问题出在识别段还是出图段。
+   DWGTOPDF_COM_SHADE=1 仍恢复 G76≥3 走 COM 的旧行为。
+
+  ── 交付指纹 ──
+   DwgToPdf.exe 253,952 B；md5 a7b554965c69b0596dfd842f042958bf（与 源码工程\bin\Release\net48 一致）。
+   plotdirect.lsp 未变（md5 cac872d5229d1e67a35c24ecb850dbe6），仍必须与 exe 同目录。
+
+  ── 验证 ──
+   两工程 0 警告 0 错误；181 条断言全 PASS、0 FAIL（其中 v4.19r9 前缀 2 条）。

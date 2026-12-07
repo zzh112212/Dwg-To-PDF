@@ -89,12 +89,12 @@ public class AppSettings
         }
     }
 
-    /// <summary>v4.19：识别与出图合并进同一个 accoreconsole 会话（默认开）。
-    /// 每张图由「识别 1 次冷启 + 出图 1 次冷启」变为「1 次冷启」，实测批量并行下总耗时 −46%
-    /// （P32R 15 张 15.1s → 8.2s，15/15 输出逐字节一致）。
-    /// 关闭方式：设置窗口「质量与输出」→ 识别与出图合并，或环境变量 DWGTOPDF_SPLIT_SESSION=1。
-    /// 限制：贴边(M=0)、含真光栅图片高清出图(RasterImageDpi>0)、DWGTOPDF_COM_SHADE=1 三种情况自动回退两段式。</summary>
-    public bool MergeSession { get; set; } = true;
+    // v4.19 修订九（用户要求）：识别与出图合并已固定开启——删掉 MergeSession 字段与设置窗口开关，
+    // 不再提供界面选择权（实测合并是纯优化：每张少一次 accoreconsole 冷启，输出逐字节一致）。
+    // 仅保留环境变量逃生口，用于隔离排查问题出在识别段还是出图段：
+    //   DWGTOPDF_SPLIT_SESSION=1 强制回退两段式（见 ConverterEngine / ConverterEngine.Plot）。
+    // 另有三种情况本来就走两段式，与开关无关：贴边(M=0)、含真光栅图片高清出图(RasterImageDpi>0)、
+    // DWGTOPDF_COM_SHADE=1。
 
     /// <summary>v4.6：识别块图框选项。
     /// v4.11 起默认开；v4.12 一度改为 false（识别 +45%）；v4.18 修订六（用户要求）恢复默认 true。</summary>
@@ -246,9 +246,8 @@ public class AppSettings
         if (rev < 4)
         {
             // v4.19（用户要求）：质检由布尔「开」改为三档，默认「关」（连 5KB 闸门一起关）；
-            // 识别与出图合并为单会话（实测 −46%）。
+            // 合并识别与出图为单会话——v4.19 修订九 起该行为已固定，不再有字段可迁移。
             QualityCheckLevel = QualityLevelOff;
-            MergeSession = true;
         }
         SettingsRevision = SettingsRevisionCurrent;
     }
@@ -312,9 +311,8 @@ public class AppSettings
         sb.Append("\"ColorIndex\":").Append(s.ColorIndex).Append(",");
         sb.Append("\"ModeIndex\":").Append(s.ModeIndex).Append(",");
         sb.Append("\"LineWeight\":").Append(s.LineWeight ? "true" : "false").Append(",");
-        // v4.19：质检三档（0=关 1=低 2=高，默认关）+ 识别与出图合并（默认开）
+        // v4.19：质检三档（0=关 1=低 2=高，默认关）；识别与出图合并已固定开启，不再落盘
         sb.Append("\"QualityCheckLevel\":").Append(s.QualityCheckLevel).Append(",");
-        sb.Append("\"MergeSession\":").Append(s.MergeSession ? "true" : "false").Append(",");
         sb.Append("\"BlockFrame\":").Append(s.BlockFrame ? "true" : "false").Append(",");
         sb.Append("\"WinLeft\":").Append(NullableJson(s.WinLeft)).Append(",");
         sb.Append("\"WinTop\":").Append(NullableJson(s.WinTop)).Append(",");
@@ -362,8 +360,7 @@ public class AppSettings
         s.LineWeight = ReadBoolField(json, "LineWeight", s.LineWeight);
         // v4.19：质检三档（缺字段=默认关；旧版的 QualityCheck 布尔由迁移统一映射）
         s.QualityCheckLevel = ReadIntField(json, "QualityCheckLevel", s.QualityCheckLevel);
-        // v4.19：识别与出图合并（缺字段=默认开）
-        s.MergeSession = ReadBoolField(json, "MergeSession", s.MergeSession);
+        // v4.19 修订九：旧配置里的 "MergeSession"（无论 true/false）一律忽略——合并已固定开启
         s.BlockFrame = ReadBoolField(json, "BlockFrame", s.BlockFrame);
         s.WinLeft = ReadNullableIntField(json, "WinLeft");
         s.WinTop = ReadNullableIntField(json, "WinTop");

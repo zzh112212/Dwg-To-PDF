@@ -633,3 +633,36 @@
   · 自测断言 160 → 181 条全 PASS、0 FAIL；两工程 0 警告 0 错误。
   · 新增 21 条：槽位/权重/阈值 6 条、体积判权 4 条、加权闸门 10 条、COM 窗口 1 条。
   · 交付 exe 已重建并同步到 DWG TO PDF_v4.19\；plotdirect.lsp 随 exe 分发不变。
+
+十八、v4.19 修订九（2026-12-07）— 删除「识别与出图合并」开关，合并固定开启
+
+【定位】用户要求：「这个开关没必要显示了，默认开就行了，不必要保留原程序」。
+        版本号仍为 v4.19（程序集版本 4.19.0.0 不变），仅以修订编号区分。
+
+【依据】合并是纯优化，无生产场景需要关：
+  · 开（合并）：一张图在同一 accoreconsole 会话内完成「识别→选纸→entmod→-EXPORT」，冷启 1 次；
+  · 关（两段式）：阶段1 12 路批量识别 + 阶段3 再冷启出图，冷启 2 次，输出逐字节一致；
+  · 全量 171 张：v4.18（两段式）127.2s → v4.19（合并）86.6s，−31.9%。
+    该差值为版本间对比，含质检默认关、图框缓存搬 %APPDATA% 等配套改动，非开关单项 A/B。
+  · 反向代价：关掉时识别可跑 12 路，合并后被出图并发约束（8 路 / 16 槽）；实测净收益仍为正。
+
+【改动】
+  · AppSettings.cs：删 MergeSession 字段、rev<4 迁移赋值、JSON 写入/读取共四处；
+    旧配置的 "MergeSession" 键一律忽略；SettingsRevision 仍为 4（删字段向后兼容）。
+  · PrintOptions.cs：删 MergeSession 属性（注释指向环境变量逃生口）。
+  · ConverterEngine.cs / ConverterEngine.Plot.cs：判据去掉 print.MergeSession && ，
+    只保留贴边、RasterImageDpi>0、DWGTOPDF_COM_SHADE=1、DWGTOPDF_SPLIT_SESSION=1。
+  · MainForm.cs：删 PrintOptions 透传。
+  · SettingsForm.cs：删控件 / tooltip / 读 / 写 / 已无用的 tipQ；「质量与输出」页行数 8 → 7。
+  · 自测试工程\Program.cs：改写 3 条断言（新增「两类型均无 MergeSession 属性」
+    「旧键不再被写出」；质检迁移断言保留）。
+
+【刻意保留】两段式代码不删——贴边、光栅高清、COM_SHADE 三种情况必须走它。
+
+【交付】exe 253,952 B / md5 a7b554965c69b0596dfd842f042958bf（与 源码工程\bin\Release\net48 一致）；
+  plotdirect.lsp 未变（md5 cac872d5229d1e67a35c24ecb850dbe6），必须与 exe 同目录分发。
+
+【验证】主工程 / SelfTest 编译 0 警告 0 错误；181 条断言全 PASS、0 FAIL（v4.19r9 前缀 2 条）。
+
+【文档】说明.txt 第二十节、运行说明.txt 第二十二节、设置窗口文案对照表（删 3 行）、
+  目录结构说明（指纹与字段列举）。

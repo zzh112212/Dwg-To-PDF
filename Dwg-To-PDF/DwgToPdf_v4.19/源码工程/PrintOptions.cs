@@ -27,9 +27,8 @@ internal sealed class PrintOptions
     /// 由 AppSettings.QualityCheckLevel 注入。</summary>
     public int QualityCheckLevel { get; set; } = AppSettings.QualityLevelOff;
 
-    /// <summary>v4.19：识别与出图合并进同一个 accoreconsole 会话（默认开，实测批量 −46%）。
-    /// 由 AppSettings.MergeSession 注入；环境变量 DWGTOPDF_SPLIT_SESSION=1 可强制关闭。</summary>
-    public bool MergeSession { get; set; } = true;
+    // v4.19 修订九：识别与出图合并已固定开启（用户要求删掉界面开关），本类不再有 MergeSession 属性。
+    // 需要临时回退两段式排查时用环境变量 DWGTOPDF_SPLIT_SESSION=1。
 
     /// <summary>v4.3：识别块图框（默认关闭，UI 手动勾选开启）。开启时 extframe.lsp
     /// 展开 INSERT 块定义收集图框端点，应对图框是块引用（如 EQWE）的图纸；

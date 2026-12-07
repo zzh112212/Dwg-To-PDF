@@ -770,7 +770,7 @@ internal sealed partial class ConverterEngine
 			// v4.19：单会话出图 —— 未命中缓存的图纸**不在阶段1 识别**，留到阶段3 的同一个
 			// accoreconsole 会话里「识别→选纸→页面设置→导出」一次做完（每张省一次进程冷启）。
 			// 命中缓存的图纸仍按两段式（本来也只需出图那一次冷启，合并无意义）。
-			bool mergedSession = print != null && print.MergeSession && !tight && marginMm > 0.0
+			bool mergedSession = print != null && !tight && marginMm > 0.0
 				&& print.RasterImageDpi <= 0
 				&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_SPLIT_SESSION"), "1", StringComparison.Ordinal)
 				&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_COM_SHADE"), "1", StringComparison.Ordinal);

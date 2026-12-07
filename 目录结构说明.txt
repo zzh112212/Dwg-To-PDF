@@ -426,9 +426,9 @@ Dwg-To-PDF\
 │  │  ├─ PdfContentCheck.cs      质检三档 CheckLevel（关/低/高）
 │  │  ├─ Concurrency.cs          并发上限（PlotMax=8，v4.19 未改）
 │  │  └─ …（其余 .cs、extframe*.lsp、公司图框标准库.json 同 v4.18）
-│  ├─ 自测试工程\                SelfTest（默认断言 160 条）
+│  ├─ 自测试工程\                SelfTest（默认断言 181 条）
 │  └─ DWG TO PDF_v4.19\          交付物
-│     · DwgToPdf.exe（254,976 B；md5 0f9664220d1361e924064386aa9c4235）
+│     · DwgToPdf.exe（253,952 B；md5 a7b554965c69b0596dfd842f042958bf）
 │     · plotdirect.lsp           【必须随 exe 分发，缺它单会话出图会失败】
 │     · extframe.lsp / extframe_company.lsp / 公司图框标准库.json / DwgToPdf.exe.config
 │     · 运行说明.txt（用户文档，新增十九节）
@@ -446,7 +446,8 @@ Dwg-To-PDF\
 
 运行期数据（不在交付目录内，随用户走）：
   · %APPDATA%\DwgToPdf\settings.json
-      用户设置（含 SettingsRevision = 4、QualityCheckLevel、MergeSession 等）。
+      用户设置（含 SettingsRevision = 4、QualityCheckLevel、BlockFrame 等；
+      v4.19 修订九 起不再有 MergeSession，旧键读到时直接忽略）。
   · %APPDATA%\DwgToPdf\cache\frame_cache.json
       图框缓存，单文件、跨输出目录/跨轮次共享；版本 9；上限 5000 条，超限按
       最久未用（LRU）淘汰。注意：不再是「输出目录/frame_cache.json」，v4.19 起
@@ -472,7 +473,7 @@ Dwg-To-PDF\
 
   二、交付目录
 
-    DWG TO PDF_v4.19\DwgToPdf.exe          254,976 B / md5 0f9664220d1361e924064386aa9c4235
+    DWG TO PDF_v4.19\DwgToPdf.exe          253,952 B / md5 a7b554965c69b0596dfd842f042958bf
     DWG TO PDF_v4.19\plotdirect.lsp        未变（md5 cac872d5229d1e67a35c24ecb850dbe6），
                                            必须与 exe 同目录
 

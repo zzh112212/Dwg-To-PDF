@@ -1158,8 +1158,6 @@ internal sealed partial class MainForm : Form
 				ShowLineWeight = _chkLineWeight.Checked,
 			// v4.19：质检三档 0=关 1=低 2=高（越界夹紧，防分段控件 SelectedIndex=-1）
 			QualityCheckLevel = Math.Max(0, Math.Min(2, _segQuality.SelectedIndex)),
-			// v4.19：识别与出图合并（环境变量 DWGTOPDF_SPLIT_SESSION=1 可强制关闭）
-			MergeSession = settings.MergeSession,
 			RecognizeBlockFrame = _chkBlockFrame.Checked,
 			QualityMinFileSizeBytes = settings.QualityMinFileSizeBytes,
 			ExtraBlockNames = settings.ExtraBlockNames,

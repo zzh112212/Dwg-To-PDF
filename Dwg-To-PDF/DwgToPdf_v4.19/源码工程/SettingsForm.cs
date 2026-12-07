@@ -47,8 +47,6 @@ public class SettingsForm : Form
     // v4.19：质量核查由「开/关」开关改为三档分段控件（关/低/高）
     private SegmentedControl _setSegQuality;
     private ToggleSwitch _setChkLineWeight, _setChkBlockFrame;
-    // v4.19：识别与出图合并进同一个 AutoCAD 会话（开关挂「质量与输出」页）
-    private ToggleSwitch _setChkMergeSession;
 
     /// <summary>用户点"保存"后返回的设置对象；"取消"时为 null。</summary>
     public AppSettings ResultSettings { get; private set; }
@@ -297,7 +295,8 @@ public class SettingsForm : Form
     /// <summary>v4.18 修订五 · 页 0：出图样式——从主界面快捷栏收进来的 6 项。
     /// 这里建的是**独立控件实例**，不借用 MainForm 的控件（跨 Form 改 Parent 会在 Dispose 时销毁它们）。
     /// 值通过 AppSettings 的 MarginOn/ColorIndex/ModeIndex/LineWeight/QualityCheckLevel/BlockFrame
-    /// 六字段 + MergeSession 双向传递（v4.19：质量核查改为三档，合并会话开关挂在「质量与输出」页）。</summary>
+    /// 六字段双向传递（v4.19：质量核查改为三档；v4.19 修订九：删掉「识别与出图合并」开关，
+    /// 该行为固定开启，不再由设置窗口控制）。</summary>
     private Panel BuildStylePage()
     {
         Panel page = NewPage();
@@ -369,14 +368,12 @@ public class SettingsForm : Form
     private Panel BuildQualityPage()
     {
         Panel page = NewPage();
-        // v4.19：新增末行「识别与出图合并」开关，行数 7 → 8；
-        // 第 1 行说明改为两行文案，行高 24 → 44（行数与 RowStyles 必须同步改，否则整行被压扁）。
-        int[] heights = { 34, 44, 34, 24, 34, 24, 24, 38 };
-        var tbl = NewFieldTable(8, heights);
+        // v4.19 修订九：删掉末行「识别与出图合并」开关，行数 8 → 7（行数与 RowStyles 必须同步改，
+        // 否则整行被压扁）；第 1 行说明仍是两行文案，行高 44。
+        int[] heights = { 34, 44, 34, 24, 34, 24, 24 };
+        var tbl = NewFieldTable(7, heights);
         for (int i = 0; i < heights.Length; i++)
             tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, DpiUtil.Scale(heights[i])));
-
-        var tipQ = new ToolTip();
 
         tbl.Controls.Add(FieldLabel("PDF 最小文件大小（KB）"), 0, 0);
         _numMinFileSize = new NumericUpDown
@@ -431,15 +428,8 @@ public class SettingsForm : Form
         tbl.Controls.Add(h4, 0, 6);
         tbl.SetColumnSpan(h4, 2);
 
-        // v4.19：识别与出图合并（同一张图只冷启一次 AutoCAD）
-        tbl.Controls.Add(FieldLabel("识别与出图合并"), 0, 7);
-        _setChkMergeSession = new ToggleSwitch { Text = "合并识别与出图（更快）", Anchor = AnchorStyles.Left };
-        _setChkMergeSession.Width = _setChkMergeSession.PreferredWidth;
-        tipQ.SetToolTip(_setChkMergeSession,
-            "同一张图的识别与出图合进一个 AutoCAD 会话，每张少一次进程冷启（实测批量总耗时 −46%）。" +
-            "关闭则回退原两段式流程。");
-        tbl.Controls.Add(_setChkMergeSession, 1, 7);
-
+        // v4.19 修订九（用户要求）：原末行「识别与出图合并」开关已删除——该行为固定开启，
+        // 设置窗口不再提供关闭入口（需要隔离排查时用环境变量 DWGTOPDF_SPLIT_SESSION=1）。
         page.Controls.Add(tbl);
         return page;
     }
@@ -626,9 +616,8 @@ public class SettingsForm : Form
         _setSegColor.SelectedIndex = (s.ColorIndex >= 0 && s.ColorIndex < _setSegColor.ItemCount) ? s.ColorIndex : 0;
         _setSegMode.SelectedIndex = (s.ModeIndex >= 0 && s.ModeIndex < _setSegMode.ItemCount) ? s.ModeIndex : 0;
         _setChkLineWeight.Checked = s.LineWeight;
-        // v4.19：质检三档（缺字段/坏值一律落到「关」），合并会话开关
+        // v4.19：质检三档（缺字段/坏值一律落到「关」）
         _setSegQuality.SelectedIndex = Math.Max(0, Math.Min(2, s.QualityCheckLevel));
-        _setChkMergeSession.Checked = s.MergeSession;
         _setChkBlockFrame.Checked = s.BlockFrame;
 
         // KB 显示：bytes / 1024；夹紧到控件 Min/Max——settings.json 手写越界值（0 或超上限）时打开窗口会崩
@@ -662,7 +651,7 @@ public class SettingsForm : Form
     {
         // v4.18 修订一：**在原设置基础上覆盖本窗口负责的字段**。
         // 原实现 new AppSettings() 只填 7 个字段，点「保存」会把主界面选项
-        // （MarginOn / ColorIndex / ModeIndex / LineWeight / QualityCheckLevel / MergeSession / BlockFrame /
+        // （MarginOn / ColorIndex / ModeIndex / LineWeight / QualityCheckLevel / BlockFrame /
         //  LogExpanded）以及窗口位置、上次输出目录统统抹成默认值——
         // 用户看到的现象是"改了配色，点个设置又变回黑白"。
         var s = new AppSettings
@@ -687,13 +676,12 @@ public class SettingsForm : Form
                     : Array.IndexOf(PrintQuality.VectorDpiChoices, PrintQuality.VectorDpiDefault)],
 
             // —— 出图样式七项：v4.18 修订五改从「出图样式」页的控件读取（原为继承 _original）——
-            // v4.19：质检改三档 QualityCheckLevel + 合并会话 MergeSession（挂在「质量与输出」页）
+            // v4.19：质检改三档 QualityCheckLevel（v4.19 修订九：合并会话开关已删，固定开启）
             MarginOn = _setSegMargin.SelectedIndex == 0,
             ColorIndex = _setSegColor.SelectedIndex,
             ModeIndex = _setSegMode.SelectedIndex,
             LineWeight = _setChkLineWeight.Checked,
             QualityCheckLevel = Math.Max(0, Math.Min(2, _setSegQuality.SelectedIndex)),
-            MergeSession = _setChkMergeSession.Checked,
             BlockFrame = _setChkBlockFrame.Checked,
 
             // —— 从原设置继承（其余主界面选项 / 窗口状态）——

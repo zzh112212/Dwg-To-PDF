@@ -1154,7 +1154,9 @@ finally
 // ===== v4.19：质检三档（关/低/高）+ 单会话出图 + 图框缓存迁 %APPDATA% =====
 var def419 = DwgToPdf.Batch.AppSettings.Parse("{}");
 Assertion.True(def419.QualityCheckLevel == DwgToPdf.Batch.AppSettings.QualityLevelOff, "v4.19 quality level default off");
-Assertion.True(def419.MergeSession, "v4.19 merge session default on");
+Assertion.True(typeof(DwgToPdf.Batch.AppSettings).GetProperty("MergeSession") == null
+    && typeof(DwgToPdf.Batch.PrintOptions).GetProperty("MergeSession") == null,
+    "v4.19r9 merge session switch removed", "settings/print options 均不再有 MergeSession");
 Assertion.True(DwgToPdf.Batch.AppSettings.QualityLevelName(0) == "关"
     && DwgToPdf.Batch.AppSettings.QualityLevelName(1) == "低"
     && DwgToPdf.Batch.AppSettings.QualityLevelName(2) == "高", "v4.19 quality level names");
@@ -1205,15 +1207,16 @@ try
     var v3 = DwgToPdf.Batch.AppSettings.Load(v3Path);
     Assertion.True(v3.SettingsRevision == 4, "v4.19 rev3 revision bumped to 4", v3.SettingsRevision.ToString());
     Assertion.True(v3.QualityCheckLevel == DwgToPdf.Batch.AppSettings.QualityLevelOff, "v4.19 rev3 quality level migrated to off");
-    Assertion.True(v3.MergeSession, "v4.19 rev3 merge session on");
     Assertion.True(v3.QualityMinFileSizeBytes == 8192 && v3.LastOutputDir == "D:/keep3", "v4.19 rev3 keeps user values");
 
     v3.QualityCheckLevel = DwgToPdf.Batch.AppSettings.QualityLevelHigh;
-    v3.MergeSession = false;
     v3.Save(v3Path);   // 必须显式给路径：Save() 无参等于写用户真实 settings.json（自测绝不能碰）
+    // v4.19 修订九：旧配置里的 "MergeSession":false 必须被忽略（不再落盘、不再读回）
+    Assertion.True(!System.IO.File.ReadAllText(v3Path).Contains("\"MergeSession\""),
+        "v4.19r9 merge session key no longer written");
     var v3again = DwgToPdf.Batch.AppSettings.Load(v3Path);
-    Assertion.True(v3again.QualityCheckLevel == DwgToPdf.Batch.AppSettings.QualityLevelHigh && !v3again.MergeSession,
-        "v4.19 rev4 user-tuned quality/merge survives reload");
+    Assertion.True(v3again.QualityCheckLevel == DwgToPdf.Batch.AppSettings.QualityLevelHigh,
+        "v4.19 rev4 user-tuned quality survives reload");
 }
 finally
 {

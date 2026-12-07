@@ -222,7 +222,7 @@ internal sealed partial class ConverterEngine
 					// v4.19：单会话出图 —— 未命中缓存（无图框）的图纸不再等阶段1，
 					// 直接在本会话里「识别→选纸→页面设置→导出」，每张少一次 accore 冷启。
 					// 命中缓存的图纸仍走两段式（本来就只需出图那一次冷启）。
-					bool mergedPlot = print != null && print.MergeSession && useAccoreSetup && marginMm > 0.0
+					bool mergedPlot = print != null && useAccoreSetup && marginMm > 0.0
 						&& print.RasterImageDpi <= 0 && !hasBox
 						&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_SPLIT_SESSION"), "1", StringComparison.Ordinal)
 						&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_COM_SHADE"), "1", StringComparison.Ordinal);
