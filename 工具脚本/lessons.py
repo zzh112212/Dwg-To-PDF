@@ -25,13 +25,14 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FILE = ROOT / 'experiences' / 'lessons.md'
 DEFAULT_USAGE = ROOT / 'experiences' / 'lessons_usage.jsonl'
 
-ENTRY_RE = re.compile(r'^### ((?:GEN-WIN|GEN-TEST|GEN-GIT|GEN-DOC|PRJ)-\d{3}) · (.+?)\s*$')
-TOC_ROW_RE = re.compile(r'^\| ((?:GEN-WIN|GEN-TEST|GEN-GIT|GEN-DOC|PRJ)-\d{3}) \| ([^|]+?) \|')
+ENTRY_RE = re.compile(r'^### ((?:GEN-[A-Z]{3,4}-\d{3}|PRJ-\d{3})) · (.+?)\s*$')
+TOC_ROW_RE = re.compile(r'^\| ((?:GEN-[A-Z]{3,4}-\d{3}|PRJ-\d{3})) \| ([^|]+?) \|')
 
 SECTION_BY_PREFIX = (
     ('GEN-WIN', '通用·Windows/.NET 开发'),
     ('GEN-GIT', '通用·Git 版本控制'),
     ('GEN-DOC', '通用·文档与结论时效'),
+    ('GEN-PERF', '通用·性能标定'),
     ('PRJ', '专用·本项目'),
 )
 

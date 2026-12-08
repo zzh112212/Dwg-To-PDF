@@ -87,8 +87,6 @@ internal sealed partial class ConverterEngine
 			_mergedCacheEntries.Clear();
 		}
 		FrameCache.Save(null, list);
-		// v4.19 修订十二：只报结果（新增条数），不再出现"单会话"这类实现术语
-		log?.WriteLine("[信息] 图框记录：新增 " + list.Count + " 条");
 	}
 
 	// v4.12：删除"长时转换提醒"（原 v4.8 需求③ StartSlowRemind + SlowRemindSeconds 设置项）——
@@ -274,9 +272,6 @@ internal sealed partial class ConverterEngine
 								ok = false;
 								reason = mr.Reason;
 							}
-							// v4.19 修订十二：成功日志只写结果与耗时（原"单会话出图（识别+出图同一会话）"属实现细节）
-							if (ok) log.WriteLine("[信息] " + name + " —— 已出图（"
-								+ fileSw.Elapsed.TotalSeconds.ToString("0.0") + " 秒）");
 						}
 						catch (OperationCanceledException)
 						{
@@ -541,7 +536,7 @@ internal sealed partial class ConverterEngine
 					if (ok)
 					{
 						Interlocked.Increment(ref stat[0]);
-						log.WriteLine("[成功] " + name);
+						log.WriteLine("[成功] " + name + " —— " + fileSw.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
 					}
 					else
 					{

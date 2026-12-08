@@ -73,11 +73,6 @@ internal sealed partial class ConverterEngine
 		int slots = Math.Max(1, plotWorkers);
 		int heavyWeight = SmartConcurrency.HeavyWeight(slots);
 		var plotGate = new WeightedGate(slots);
-		if (log != null)
-		{
-			log.WriteLine("出图动态并发: 总槽位 " + slots + "，大图纸(≥" + SmartConcurrency.HeavySizeMb.ToString("0.##") + "MB) 占 "
-				+ heavyWeight + " 槽 → 等效 " + (slots / heavyWeight) + " 路；小图纸占 1 槽 → 最多 " + slots + " 路");
-		}
 		int workers = Math.Max(1, Math.Min(slots, plotFiles.Count));
 		int[] waitNext = new int[1]; // 共享原子计数器：出图动态任务池
 		// v4.19：错峰时长**保持 v4.18 的 800ms**，不改（并发相关参数一律不动，经验库已定 8 路/800ms 为基线）。
@@ -116,11 +111,6 @@ internal sealed partial class ConverterEngine
 		foreach (Thread item in list)
 		{
 			item.Join();
-		}
-		if (log != null)
-		{
-			log.WriteLine("出图动态并发收尾: 本次峰值占用 " + plotGate.PeakUsed + " / " + slots + " 槽（"
-				+ plotFiles.Count + " 张）");
 		}
 	}
 
@@ -637,13 +627,10 @@ internal sealed partial class ConverterEngine
 			var totalSw = System.Diagnostics.Stopwatch.StartNew();
 			log.WriteLine(sourceDesc);
 			log.WriteLine("输出文件夹: " + outputFolder);
-			log.WriteLine("待转换 dwg 文件: " + total);
 			// v4.15：语料指纹 + 与上次运行对比（语料被增删时自动明示，避免误判回归）
 			corpusCount = total;
 			corpusFp = RunHistory.Fingerprint(files);
 			RunHistory.LogComparison(log, corpusFp, corpusCount);
-			log.WriteLine("已按文件大小升序排序（小文件优先，大文件最后）");
-			log.WriteLine("已存在的 Activity Insights 伴随进程: " + (_insightsBefore != null ? _insightsBefore.Count : 0));
 			if (total == 0)
 			{
 				log.WriteLine("未找到任何可转换的 dwg 文件");
@@ -716,10 +703,8 @@ internal sealed partial class ConverterEngine
 			int[] booted = new int[1];
 			int[] stat = new int[2];
 			runStatRef = stat;   // v4.15：供 finally 落盘运行历史
-			log.WriteLine("出图动态并发: 总槽位 " + plotWorkers + "（CPU 自适应，上限 " + SmartConcurrency.PlotSlotsMax
-				+ "）；大图纸等效 " + (plotWorkers / SmartConcurrency.HeavyWeight(plotWorkers)) + " 路");
 			log.WriteLine("打印方式: " + (tight ? "贴边(不留白边)" : "常规(居中)") + "；配色: " + (print != null ? PrintOptions.Describe(print.Mode) : "黑白"));
-			log.WriteLine("运行模式: " + ConvertProfile.Describe(profile.Mode) + (profile.IsCompany ? "（公司版模板库识别）" : ""));
+			log.WriteLine("运行模式: " + ConvertProfile.Describe(profile.Mode));
 			// v4.5：记录 PDF 输出结构模式（用户在「设置」中选择）
 			log.WriteLine("PDF 输出结构: " + (flatOutput ? "全部放在同一文件夹" : "按原文件夹结构"));
 
@@ -753,7 +738,6 @@ internal sealed partial class ConverterEngine
 				ReportPhase(progress, RunPhase.Finalize, total, "收尾：清理残留进程与临时文件…");
 				return;
 			}
-			log.WriteLine("AutoCAD Core Console: " + accore);
 
 			// v4.11：临时目录根由 %TEMP% 改为 %LOCALAPPDATA%\DwgToPdf。
 			// 原因：%TEMP% 会被系统清理/杀毒在转换中途清除（手册 8.7），plot_*.scr 消失后
@@ -786,7 +770,7 @@ internal sealed partial class ConverterEngine
 				if (FrameCache.TryGetFrom(frameSnapshot, f, out _)) cacheHits++;
 				else need.Add(f);
 			}
-			log.WriteLine("阶段1 图框识别: 缓存命中 " + cacheHits + "/" + total + "，需识别 " + need.Count);
+			log.WriteLine("阶段1 图框识别: 缓存命中 " + cacheHits + "/" + total);
 			// v4.19：单会话出图 —— 未命中缓存的图纸**不在阶段1 识别**，留到阶段3 的同一个
 			// accoreconsole 会话里「识别→选纸→页面设置→导出」一次做完（每张省一次进程冷启）。
 			// 命中缓存的图纸仍按两段式（本来也只需出图那一次冷启，合并无意义）。
@@ -1067,9 +1051,7 @@ internal sealed partial class ConverterEngine
 			}
 			else if (!pipelineHandled)
 			{
-				log.WriteLine(mergedSession
-					? "阶段1 完成: 缓存命中 " + cacheHits + " 张"
-					: "阶段1 完成: 全部命中缓存，跳过识别");
+				if (!mergedSession) log.WriteLine("阶段1 完成: 全部命中缓存，跳过识别");
 				progress.Report(new ProgressUpdate
 				{
 					Index = 0, Total = total, FileName = "",
@@ -1100,8 +1082,6 @@ internal sealed partial class ConverterEngine
 			if (accorePageSetup)
 			{
 				copies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-				log.WriteLine("阶段2 页面设置: 无需预处理");
-				log.WriteLine("[耗时] 阶段2 页面设置: " + phase2Sw.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
 			}
 			else
 			{
@@ -1110,7 +1090,7 @@ internal sealed partial class ConverterEngine
 				// v4.17：副本目录改到临时目录（不再占用输出文件夹 logs\_prep，收尾随临时目录一并删除）
 				copies = prep.Preprocess(prepFiles, outputFolder, Path.Combine(tmpDir, "_prep"), ctb, marginMm, tight, progress, log, out string prepErr, () => _cancelRequested, profile, showLineWeight: print.ShowLineWeight, nameOverride: _workNameMap);
 				if (!string.IsNullOrEmpty(prepErr)) log.WriteLine("[信息] " + prepErr);
-				log.WriteLine("阶段2 预处理: 生成副本 " + (copies != null ? copies.Count : 0) + "/" + total + "（未生成副本的文件走 COM 兜底）");
+				log.WriteLine("阶段2 页面设置: 已处理 " + (copies != null ? copies.Count : 0) + "/" + total);
 				log.WriteLine("[耗时] 阶段2 预处理: " + phase2Sw.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
 			}
 
@@ -1179,7 +1159,7 @@ internal sealed partial class ConverterEngine
 					: ("[耗时] 阶段3 出图: " + phase3Sw.Elapsed.TotalSeconds.ToString("0.0") + " 秒"));
 			// v4.19：单会话出图识别到的图框合并落盘到全局缓存
 			PersistMergedCache(log);
-				log.WriteLine("[耗时] 总耗时: " + totalSw.Elapsed.TotalSeconds.ToString("0.0") + " 秒（识别+预处理+出图）");
+				log.WriteLine("[耗时] 总耗时: " + totalSw.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
 			// v4.11：迟到 PDF 复核 —— 后台打印/写盘延迟可能让"未检测到 PDF"成为假失败。
 			// 出图结束后统一复核一次：失败记录的期望 PDF 若已生成且非空白，改判成功。
 			// v4.19：质检档=关时 5KB 空文件闸门一并关闭（用户要求），只要文件存在即改判成功。
@@ -1201,43 +1181,6 @@ internal sealed partial class ConverterEngine
 				stat[1] = Math.Max(0, stat[1] - lateOk);
 				log.WriteLine("[信息] 复核：发现 " + lateOk + " 张此前判失败的 PDF 实际已生成（后台/写盘延迟），已改判成功");
 			}
-			// v4.11：观测性——出图耗时分布 + 最慢 10 张（便于定位需人工出图的图，少跑全量）
-			try
-			{
-				var secs = new List<double>();
-				var slowRecs = new List<ConvertRecord>();
-				lock (_recordLock)
-				{
-					foreach (var r in _records)
-					{
-						if (r.Seconds <= 0) continue;
-						secs.Add(r.Seconds);
-						slowRecs.Add(r);
-					}
-				}
-				if (secs.Count > 0)
-				{
-					secs.Sort();
-					double sum = 0; foreach (var s in secs) sum += s;
-					double p50 = secs[Math.Min(secs.Count - 1, (int)Math.Round(secs.Count * 0.5))];
-					double p95 = secs[Math.Min(secs.Count - 1, (int)Math.Round(secs.Count * 0.95))];
-					log.WriteLine("[观测] 出图耗时 n=" + secs.Count + " 平均=" + (sum / secs.Count).ToString("0.0")
-						+ "s P50=" + p50.ToString("0.0") + "s P95=" + p95.ToString("0.0") + "s");
-					slowRecs.Sort((a, b) => b.Seconds.CompareTo(a.Seconds));
-					int n = Math.Min(10, slowRecs.Count);
-					if (n > 0)
-					{
-						log.WriteLine("[观测] 单张出图最慢 Top" + n + "：");
-						for (int i = 0; i < n; i++)
-						{
-							var r = slowRecs[i];
-							log.WriteLine("    " + (i + 1) + ". " + r.Seconds.ToString("0.0") + "s  "
-								+ Path.GetFileNameWithoutExtension(r.DwgPath) + (r.Status == ItemStatus.Failed ? "（失败）" : ""));
-						}
-					}
-				}
-			}
-			catch { }
 			log.WriteLine("==== 转换结束 ==== 成功 " + stat[0] + " 张，失败 " + stat[1] + " 张");
 			LogFailBreakdown(log, profile);
 			if (text != null) log.WriteLine("日志文件: " + text);

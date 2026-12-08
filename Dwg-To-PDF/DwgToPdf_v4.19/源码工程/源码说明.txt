@@ -742,6 +742,7 @@
     1. 按文件大小升序转换：ConverterEngine.Plot.cs RunCore 转换开始前
        _listPending 按 FileInfo.Length 升序排序，日志记录"已按文件大小
        升序排序（小文件优先，大文件最后）"。
+       ※ v4.19 修订十三起该日志行已删除（排序行为不变，用户要求不播报）。
     2. 大文件跳过：AppSettings 新增 SkipLargeFileMb（默认 0=不限制，
        持久化 settings.json）；ConverterEngine.cs RunCore 筛选阶段对
        超 MB 的 dwg 直接登记失败（原因"文件过大已跳过: {size}MB > 阈值"），
@@ -812,6 +813,7 @@
       （ConverterEngine.Plot.cs 失败记录也带期望 PdfPath）。
    7. 观测性（ConverterEngine 收尾）：[观测] 出图耗时 n/平均/P50/P95 +
       单张出图最慢 Top10。
+      ※ v4.19 修订十三起整块删除（用户要求日志只留每张耗时 + 总耗时）。
    8. 识别块图框默认开启（AppSettings.BlockFrame 默认 true + 复选框默认勾选）。
    9. FrameCache.Version 保持 4（本轮未改识别算法）；版本号 v4.11 / 4.11.0.0。
    验证：两工程 0 错误；单元断言 ALL PASS；H47（19 张）连续两轮全流程
@@ -1049,3 +1051,15 @@
     · ConverterEngine 出图池按「总槽位」开线程、错峰按每批总预算分摊；
     · ComStarter.OwnedPidWindowMs=30000（自启实例 PID 捕获窗口 4s→30s，恢复 COM 硬超时）。
     自测断言 160 → 181 条。
+================================================================
+  v4.19 修订十三（2026-12-08）日志精简：
+    · ConverterEngine.cs 删 9 类无关播报（排序说明、Activity Insights 计数、
+      出图池开/收尾槽位统计、运行模式后缀、Core Console 路径、与 sourceDesc 重复的
+      待转换张数、收尾 [观测] 整块、跳过阶段2 的 0.0 秒耗时）；
+      措辞收紧：阶段1 缓存命中去掉"需识别 N"、合并会话不再输出"缓存命中 0 张"、
+      阶段2 改"已处理 N/M"、总耗时去掉实现括注。
+    · ConverterEngine.Plot.cs 删"图框记录：新增 N 条"，成功行合并为
+      `[成功] <文件名> —— x.x 秒`（原另有一行"[信息] … 已出图（x.x 秒）"）。
+    · 缩进/注释随行调整，业务逻辑、判定规则、并发参数一律未动。
+    · 自测 235 条断言全 PASS（无断言引用被删文案）。
+================================================================
