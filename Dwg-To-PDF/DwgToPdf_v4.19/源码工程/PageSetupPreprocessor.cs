@@ -75,12 +75,16 @@ namespace DwgToPdf.Batch
             OleMsgFilter.Install();
             // 每 worker 自启实例并检测归属（复用运行实例则不关，与单实例版 OwnsInstance 语义一致）
             var before = ComStarter.AcadProcessIds();
-            app = ComStarter.StartNewInstance();
+            // v4.19 修订十：启动失败先自愈（/regserver → 启动一次 AutoCAD 并附加），不再整条通道判死
+            app = ComRepair.StartWithRepair(msg => { try { log?.WriteLine(msg); } catch { } },
+                out HashSet<int> repairPids, out string startWhy);
+            if (app == null) throw new InvalidOperationException(startWhy);
             var appLate = new Late(app);
             try { appLate.Get("Documents"); } catch { }
             // v3.4：登记工具自启实例 PID（停止时可强制结束；正常 Quit 后注销）
             ownedPids = ComStarter.AcquireAndRegisterNewAcadPids(before, 4000);
-            owns = ownedPids.Count > 0;
+            owns = ownedPids.Count > 0 || (repairPids != null && repairPids.Count > 0);
+            if (repairPids != null && repairPids.Count > 0) ownedPids = repairPids;
             if (owns)
             {
                 try { appLate.Set("Visible", false); } catch { }

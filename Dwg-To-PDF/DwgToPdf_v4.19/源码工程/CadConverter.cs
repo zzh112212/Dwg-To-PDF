@@ -22,27 +22,25 @@ internal sealed partial class CadConverter
 
     // v4.16：COM 出图前用 LISP entmod 把 Model 布局的"着色打印"(AcDbPlotSettings 组码 76) 置 0（按显示）。
     // 目的：PISCES 这批 76=4(渲染) 的图纸会被 PDF 驱动整页光栅化（线条被烘进位图 → 视觉"发浅"）。
-    // Layout 对象没有 76 的 COM 属性，只能走 LISP；而 SendCommand 对约 300 字符长行会静默截断，
-    // 故把 LISP 落盘再 (load)。目录必须纯 ASCII（LISP 的 (load)/(open) 对非 ASCII 路径不稳）。
-    private const string ComLispDir = @"C:\Temp\dwgtopdf_com";
+    // Layout 对象没有 76 的 COM 属性，只能走 LISP。
+    //
+    // v4.19 修订十一（2026-12-07，用户现场）：**不再把 LISP 落盘再 (load)**。
+    //   原因：SECURELOAD=1（AutoCAD 出厂默认）时 C:\Temp\dwgtopdf_com 不在 TRUSTEDPATHS，
+    //   每次 (load) 都弹「安全加载」对话框；对话框停在 acad 主线程上 → 大批 PlotToFile 排队等死 →
+    //   单张超时被杀 → 连接变 0x800706BA「RPC 服务器不可用」→ 整批时间异常（用户两处报错同源）。
+    //   改法：把同一段 LISP 拆成若干 ≤200 字符的短表达式，逐条 SendCommand 内联执行（不碰文件系统、
+    //   不触发 SECURELOAD）。SendCommand 对约 300 字符长行会静默截断，故必须逐条且保持每条短。
+    // 标记文件只剩"写结果给 C# 读回"的作用，仍放在纯 ASCII 目录（LISP (open) 对非 ASCII 路径不稳），
+    // 且目录改为"先探测可写、写不了就换下一个"——普通用户对 C:\ 根目录通常没有写权限。
+    private static readonly string[] ShadeWorkDirCandidates =
+    {
+        @"C:\Temp\dwgtopdf_com",
+        @"C:\Temp\DwgToPdf_com",
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DwgToPdf", "com"),
+        Path.Combine(Path.GetTempPath(), "DwgToPdf_com"),
+    };
 
-    /// <summary>v4.16：写入布局"着色打印=按显示"(组码 76=0) 的 LISP（落盘后 (load)，见 TrySetShadePlotToDisplay）。
-    /// 用"有则替换、无则追加"——有的图纸布局记录里没有 76，subst 找不到旧值会原样返回（不报错也不写入），
-    /// 必须用 append 追加。与 PlotSession.BuildPageSetupScript 的 76 写法一致。</summary>
-    private const string ShadePlotLisp =
-        "(defun c:dwg2pdfshade0 ( / lay le f )\n" +
-        "  (setq lay (cdr (assoc 350 (member (cons 3 \"Model\") (dictsearch (namedobjdict) \"ACAD_LAYOUT\")))))\n" +
-        "  (setq le (entget lay))\n" +
-        "  (if (assoc 76 le)\n" +
-        "      (setq le (subst (cons 76 0) (assoc 76 le) le))\n" +
-        "      (setq le (append le (list (cons 76 0)))))\n" +
-        "  (entmod le)\n" +
-        "  (entupd lay)\n" +
-        "  (setq f (open \"<MARKER_PATH>\" \"w\"))\n" +
-        "  (write-line (itoa (cdr (assoc 76 (entget lay)))) f)\n" +
-        "  (close f)\n" +
-        "  (princ)\n" +
-        ")\n";
+    private static string _shadeWorkDir;
 
     private const int AcWindow = 4;
     private const int AcScaleToFit = 0;
@@ -75,10 +73,19 @@ internal sealed partial class CadConverter
 
     public static CadConverter Attach(object runningApp) => new CadConverter(runningApp, attachToRunning: true);
 
-    private CadConverter(object runningApp, bool attachToRunning)
+    /// <summary>v4.19 修订十：附加「自愈过程中由本工具新起」的实例。仍登记归属 ——
+    /// 超时可硬停、收尾会关闭；ownedPids 为空时退化为普通附加（绝不误关用户实例）。</summary>
+    public static CadConverter AttachOwned(object runningApp, HashSet<int> ownedPids)
+        => new CadConverter(runningApp, attachToRunning: true, ownedPids: ownedPids);
+
+    private CadConverter(object runningApp, bool attachToRunning, HashSet<int> ownedPids = null)
     {
-        _ownsInstance = !attachToRunning;
-        if (attachToRunning) _app = runningApp;
+        _ownsInstance = !attachToRunning || (ownedPids != null && ownedPids.Count > 0);
+        if (attachToRunning)
+        {
+            _app = runningApp;
+            if (ownedPids != null && ownedPids.Count > 0) _ownedAcadPids = ownedPids;
+        }
         else
         {
             var before = ComStarter.AcadProcessIds();
@@ -340,8 +347,10 @@ internal sealed partial class CadConverter
 
     /// <summary>v4.16：COM 出图前把当前文档 Model 布局的"着色打印"(AcDbPlotSettings 组码 76) 置 0（按显示），
     /// 防止 76=4(渲染) 的图纸被 PDF 驱动整页光栅化（线条被烘进位图 → 打印"发浅"）。
-    /// 实现：LISP entmod（Layout 无对应 COM 属性）→ LISP 落到纯 ASCII 目录再 (load)，
-    /// 用标记文件与异步的 SendCommand 握手确认（不能靠 sleep 猜）。
+    /// 实现：LISP entmod（Layout 无对应 COM 属性）。**v4.19 修订十一起改为逐条内联 SendCommand**，
+    /// 不再把 LISP 落盘 (load) —— SECURELOAD=1 时 (load) 会弹「安全加载」对话框，
+    /// 对话框卡住 acad 主线程 → PlotToFile 排队超时 → 实例被杀 → 0x800706BA「RPC 服务器不可用」。
+    /// 仍用标记文件与异步的 SendCommand 握手确认（不能靠 sleep 猜）。
     /// **任何一步失败都只提示一次并返回 false，绝不阻断后续 PlotToFile**（本通道是兜底，宁可不写 76 也不能不出图）。
     /// 同一文档重复调用幂等（每次先删旧标记文件）。</summary>
     private static bool TrySetShadePlotToDisplay(Late d, Action<string> progress)
@@ -349,19 +358,15 @@ internal sealed partial class CadConverter
         string fail = null;
         try
         {
-            Directory.CreateDirectory(ComLispDir);
-            string lspPath = Path.Combine(ComLispDir, "dwg2pdf_shade0.lsp");
-            string markerPath = Path.Combine(ComLispDir, "shade_marker.txt");
-            string lspFwd = lspPath.Replace('\\', '/');
+            string dir = ShadeWorkDir();
+            if (string.IsNullOrEmpty(dir)) throw new InvalidOperationException("找不到可写的标记目录");
+            string markerPath = Path.Combine(dir, "shade_marker.txt");
             string markerFwd = markerPath.Replace('\\', '/');
-
             try { if (File.Exists(markerPath)) File.Delete(markerPath); } catch { }   // 幂等：先清旧标记
-            // 全 ASCII，用 ASCII 编码写出（不加 BOM）
-            File.WriteAllText(lspPath, ShadePlotLisp.Replace("<MARKER_PATH>", markerFwd), Encoding.ASCII);
 
-            // SendCommand 是异步的（命令排队后立即返回），必须靠标记文件握手。
-            d.Call("SendCommand", "(load \"" + lspFwd + "\") ");
-            d.Call("SendCommand", "(c:dwg2pdfshade0) ");
+            // SendCommand 是异步的（命令排队后立即返回），连发后靠标记文件握手。
+            // 每条都是完整、括号配平的短表达式：即便某条出错也只打印错误，不会把命令状态留在半截。
+            foreach (string cmd in BuildShadeCommands(markerFwd)) d.Call("SendCommand", cmd);
 
             int waited = 0;
             while (waited < 10000)   // 最多约 10 秒
@@ -385,6 +390,71 @@ internal sealed partial class CadConverter
         progress?.Invoke("提示：未能把布局着色打印改为\"按显示\"(76=0)（" + fail + "），继续出图");
         return false;
     }
+
+    /// <summary>v4.19 修订十一：自测用 —— 只对指定图纸执行一次「着色打印置 0」，不出图。
+    /// 用于在 SECURELOAD=1 的机器上验证 COM 通道已不再 (load) 外部 LISP（否则这里会卡在安全加载对话框）。
+    /// 返回 true = 标记文件读回 0（内联命令确实生效）。</summary>
+    internal bool ProbeShadeFix(string dwgPath, Action<string> progress)
+    {
+        object doc = null;
+        try
+        {
+            // SendCommand 在 acad 忙时会回 RPC_E_SERVERCALL_RETRYLATER，必须靠消息筛选器自动重试
+            OleMsgFilter.Install();
+            try { _appLate.Set("DisplayAlerts", false); } catch { }
+            doc = new Late(_docs).Call("Open", dwgPath, false);
+            return TrySetShadePlotToDisplay(new Late(doc), progress);
+        }
+        finally
+        {
+            if (doc != null) new Late(doc).CallWithTimeout(60000, "Close", false);
+            ReleaseCom(doc);
+        }
+    }
+
+    /// <summary>v4.19 修订十一：内联版「着色打印置 0」命令序列，语义与 v4.16 的 dwg2pdfshade0 完全一致
+    /// （有 76 则 subst 替换、无则 append 追加 → entmod → entupd → 读回值写标记文件）。
+    /// 约束：SendCommand 对约 300 字符长行会**静默截断**，故拆成多条短表达式（单测断言每条 &lt; 200）；
+    /// 全部表达式带 nil 保护（拿不到 Model 布局时不会中断命令状态、也不会写入错误值）。</summary>
+    internal static string[] BuildShadeCommands(string markerFwd)
+    {
+        return new[]
+        {
+            "(setq dwg2pdfLay (cdr (assoc 350 (member (cons 3 \"Model\") (dictsearch (namedobjdict) \"ACAD_LAYOUT\"))))) ",
+            "(if dwg2pdfLay (setq dwg2pdfLe (entget dwg2pdfLay)) (setq dwg2pdfLe nil)) ",
+            "(if (assoc 76 dwg2pdfLe) (setq dwg2pdfLe (subst (cons 76 0) (assoc 76 dwg2pdfLe) dwg2pdfLe)) (setq dwg2pdfLe (append dwg2pdfLe (list (cons 76 0))))) ",
+            "(if dwg2pdfLe (entmod dwg2pdfLe)) ",
+            "(if dwg2pdfLay (entupd dwg2pdfLay)) ",
+            "(setq dwg2pdfF (open \"" + markerFwd + "\" \"w\")) ",
+            "(if dwg2pdfF (progn (write-line (itoa (cdr (assoc 76 (entget dwg2pdfLay)))) dwg2pdfF) (close dwg2pdfF))) ",
+            "(setq dwg2pdfLay nil dwg2pdfLe nil dwg2pdfF nil) ",
+        };
+    }
+
+    /// <summary>v4.19 修订十一：标记文件目录 —— 逐个候选探测可写（普通用户对 C:\ 根目录通常无写权限），
+    /// 选中即缓存。全部失败返回 null（调用方只提示、不阻断出图）。
+    /// 纯 ASCII 目录优先：AutoLISP 的 (open) 对非 ASCII 路径不稳。</summary>
+    internal static string ShadeWorkDir()
+    {
+        if (_shadeWorkDir != null) return _shadeWorkDir.Length == 0 ? null : _shadeWorkDir;
+        foreach (string d in ShadeWorkDirCandidates)
+        {
+            if (string.IsNullOrEmpty(d)) continue;
+            try
+            {
+                Directory.CreateDirectory(d);
+                string probe = Path.Combine(d, ".wb_probe");
+                File.WriteAllText(probe, "1");
+                try { File.Delete(probe); } catch { }
+                _shadeWorkDir = d;
+                return d;
+            }
+            catch { }
+        }
+        _shadeWorkDir = "";
+        return null;
+    }
+
 
     /// <summary>v4.17 修订三（2026-10-15）：把当前 UCS 复位为世界坐标系（Origin=(0,0,0)、X/Y 轴与 WCS 平行）。
     /// 根因：图框识别（FrameExtractor/extframe.lsp）返回的是 **WCS** 坐标，而出图窗口

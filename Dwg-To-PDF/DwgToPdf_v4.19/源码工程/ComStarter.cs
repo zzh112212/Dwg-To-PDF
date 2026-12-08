@@ -35,6 +35,9 @@ internal static class ComStarter
         "AutoCAD.Application"       // 通用 ProgID，仅作最后兜底
     };
 
+    /// <summary>v4.19 修订十：候选 ProgID 列表（自愈诊断要逐条查 CLSID 与 LocalServer32，故公开只读副本）。</summary>
+    public static IReadOnlyList<string> Candidates => CandidateProgIds;
+
     /// <summary>返回第一个已注册的 AutoCAD ProgID（只查注册，不创建实例）；均未注册返回 null。
     /// 用于首次环境自检的快速前置判断，避免在注册缺失时白等一次 CAD 启动。</summary>
     public static string FindRegisteredProgId()
@@ -81,7 +84,18 @@ internal static class ComStarter
     /// </summary>
     public static object StartNewInstance()
     {
+        // 诊断钩子（默认关闭）：DWGTOPDF_COM_FORCE_FAULT=1|2 时模拟同事现场那种「类已注册但服务端起不来」
+        // （80080005 CO_E_SERVER_EXEC_FAILURE），用于在健康机器上验证完整自愈链路。
+        // =1 只拦这里的创建（自愈内部创建探测仍真实执行）；=2 连创建探测也拦 → 强制走「启动 AutoCAD 并 ROT 附加」兜底。
+        // 生产环境不设该变量即无任何影响。
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DWGTOPDF_COM_FORCE_FAULT")))
+        {
+            throw new COMException(
+                "模拟故障（诊断钩子 DWGTOPDF_COM_FORCE_FAULT）：AutoCAD 服务端无法启动",
+                unchecked((int)0x80080005));
+        }
         var errors = new List<string>();
+        Exception lastEx = null;
         for (int i = 0; i < CandidateProgIds.Length; i++)
         {
             string progId = CandidateProgIds[i];
@@ -97,6 +111,7 @@ internal static class ComStarter
             }
             catch (Exception ex)
             {
+                lastEx = ex;   // v4.19 修订十：保住真异常，自愈层才能读 HRESULT 分类（80040154 / 80080005）
                 errors.Add(progId + "：注册存在但创建实例失败 -> " + ex.Message);
             }
         }
@@ -105,7 +120,8 @@ internal static class ComStarter
             "建议：\n" +
             "  1) 先手动打开一次 AutoCAD（完成许可证确认），再运行本工具；\n" +
             "  2) 若仍启动失败，请以管理员身份运行 acad.exe /regserver 修复 COM 注册；\n" +
-            "  3) 从上方候选列表中确认本机安装的版本对应的 ProgID 是否在候选列表中（详见程序日志的环境检查）。");
+            "  3) 从上方候选列表中确认本机安装的版本对应的 ProgID 是否在候选列表中（详见程序日志的环境检查）。",
+            lastEx);
     }
 
     /// <summary>扫描注册表定位本机 acad.exe；找不到返回 null。</summary>
@@ -209,6 +225,28 @@ internal static class ComStarter
             try { if (app != null) { Marshal.ReleaseComObject(app); } } catch { }
             return false;
         }
+    }
+
+    /// <summary>v4.19 修订十：结束「before 快照之后新出现」的 acad 进程（自愈启动但附加失败时的收尾）。
+    /// 与 KillAllOwned 互补：此刻进程可能还没走完登记流程，故按 diff 判定；只动新出现的，用户实例绝不触碰。</summary>
+    public static int KillNewAcadSince(HashSet<int> before)
+    {
+        int killed = 0;
+        try
+        {
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName("acad"))
+            {
+                try
+                {
+                    if (before != null && before.Contains(p.Id)) continue;
+                    p.Kill();
+                    killed++;
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return killed;
     }
 
     /// <summary>统计当前 acad.exe 进程 ID 集合（用于判断实例是否由本工具新起）。</summary>

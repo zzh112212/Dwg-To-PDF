@@ -479,6 +479,10 @@ internal sealed partial class ConverterEngine
 	// 无限制时 8 个出图线程可能同时拉起 8 个 AutoCAD 导致资源耗尽、进度卡死。
 	private readonly SemaphoreSlim _fallbackGate = new SemaphoreSlim(SmartConcurrency.FallbackMax, SmartConcurrency.FallbackMax);
 
+	// v4.19 修订十：COM 兜底熔断器。连续失败 2 次即本批停用 COM（只走 accoreconsole），
+	// 防「每张图都重试一次 COM」把整批拖成单张一分钟（同事现场「生成PDF时间异常」的根因面）。
+	private readonly ComCircuit _comCircuit = new ComCircuit();
+
 	// v4.15：含图片图纸的高清出图提示只写一次（避免含图片的每张都刷日志）
 	private volatile bool _rasterBoostLogged;
 	private volatile bool _rasterBoostWarned;
@@ -528,6 +532,9 @@ internal sealed partial class ConverterEngine
 	private void RunCore(List<string> files, string outputFolder, IProgress<ProgressUpdate> progress, bool tight, string sourceDesc, PrintOptions print = null, ConvertProfile profile = null)
 	{
 		profile ??= new ConvertProfile();
+		// v4.19 修订十二（用户要求）：脚本加载方式由设置决定（0 自动 / 1 加载文件 / 2 内联执行），
+		// 每轮开头注入一次；环境变量钩子仍可覆盖（排障用，见 LispSafety 类注释）。
+		LispSafety.SetMode(print != null ? print.LispLoadMode : AppSettings.LispLoadAuto);
 		// v4.19：单会话出图要在会话内按"先公司版、失配回退通用版"识别，故先记住本轮模式
 		_companyMode = profile.IsCompany;
 		lock (_mergedCacheLock) { _mergedCacheEntries.Clear(); }
@@ -537,6 +544,9 @@ internal sealed partial class ConverterEngine
 		int total = files.Count;
 		// v4.3：清空上一轮"图框校验失败"集合
 		_frameRejectedPaths.Clear();
+		// v4.19 修订十：每批重置 COM 自愈预算与熔断状态 —— 上一批修好了/换机器了都必须重新给机会
+		_comCircuit.Reset();
+		ComRepair.ResetRunBudget();
 		// v4.5：PDF 输出结构（flatOutput：true=全部放 PDF文件\ 根下；false=按原文件夹结构）
 		bool flatOutput = print != null && print.FlatOutput;
 		lock (_recordLock) { _records.Clear(); }
@@ -756,6 +766,16 @@ internal sealed partial class ConverterEngine
 			if (!asciiRoot) tmpRoot = Path.GetTempPath();
 				tmpDir = Path.Combine(tmpRoot, "DwgToPdf_v3tmp_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
 			try { Directory.CreateDirectory(tmpDir); } catch { }
+			// v4.19 修订十二（用户要求：日志只写结果，不出现"会话/进程"这类实现术语）：
+			// 加载方式与目录判定属排障细节，改写到诊断日志（运行日志\DwgToPdf_诊断_*.txt）。
+			try
+			{
+				DetailLog.Line("[LISP] 加载方式=" + AppSettings.LispLoadModeName(LispSafety.Mode)
+					+ "；" + LispSafety.DescribeDetail());
+				DetailLog.Line("[LISP] 临时目录判定: " + (LispSafety.CanLoadFrom(tmpDir) ? "加载文件" : "内联")
+					+ " —— " + LispSafety.Detail);
+			}
+			catch { }
 
 			var phase1Sw = System.Diagnostics.Stopwatch.StartNew();
 				// ---------- 阶段 1：图框识别（缓存命中即跳过） ----------
@@ -773,11 +793,16 @@ internal sealed partial class ConverterEngine
 			bool mergedSession = print != null && !tight && marginMm > 0.0
 				&& print.RasterImageDpi <= 0
 				&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_SPLIT_SESSION"), "1", StringComparison.Ordinal)
-				&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_COM_SHADE"), "1", StringComparison.Ordinal);
+				&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_COM_SHADE"), "1", StringComparison.Ordinal)
+				// v4.19 修订十一：与出图阶段的 mergedPlot 必须同一口径 —— 目录不受信任（SECURELOAD=1
+				// 且不在 TRUSTEDPATHS）时合并会话不可用：它的 45KB 内联脚本会让 accore 卡在续行等待
+				//（实测 145 秒/张），而 (load) 又会被安全加载拒绝。此时阶段1 必须老老实实识别
+				//（识别内联 32KB 已验证 6 秒/张），否则出图阶段拿不到图框 → 报"无图框数据"→ 回退 COM（极慢）。
+				&& LispSafety.CanLoadFrom(MergedPlotSession.LspDir());
 			if (mergedSession && need.Count > 0)
 			{
-				log.WriteLine("阶段1：单会话出图已开启 —— " + need.Count
-					+ " 张未命中缓存的图纸改在出图会话内识别（每张少一次 accore 冷启）");
+				// v4.19 修订十二：会话形态属实现细节，只记诊断日志（用户日志不再出现"单会话出图/冷启"）
+				DetailLog.Line("[会话] " + need.Count + " 张未命中缓存：识别与出图合并为一次会话");
 				need.Clear();
 			}
 			// v4.14：有界流水线（分块交错）——识别块 i+1 与出图块 i 并行，使总耗时接近
@@ -1043,14 +1068,14 @@ internal sealed partial class ConverterEngine
 			else if (!pipelineHandled)
 			{
 				log.WriteLine(mergedSession
-					? "阶段1 完成: 无需单独识别（" + cacheHits + " 张缓存命中，其余在出图会话内识别）"
+					? "阶段1 完成: 缓存命中 " + cacheHits + " 张"
 					: "阶段1 完成: 全部命中缓存，跳过识别");
 				progress.Report(new ProgressUpdate
 				{
 					Index = 0, Total = total, FileName = "",
 					Status = ItemStatus.Running, Booting = true,
 					Phase = RunPhase.FrameExtract, PhaseSkipped = true,
-					Note = mergedSession ? "图框识别并入出图会话（单会话出图）" : "图框缓存全部命中，跳过识别"
+					Note = "图框缓存命中，跳过识别"
 				});
 			}
 
@@ -1075,7 +1100,7 @@ internal sealed partial class ConverterEngine
 			if (accorePageSetup)
 			{
 				copies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-				log.WriteLine("阶段2 页面设置: 已并入出图会话，无需预处理");
+				log.WriteLine("阶段2 页面设置: 无需预处理");
 				log.WriteLine("[耗时] 阶段2 页面设置: " + phase2Sw.Elapsed.TotalSeconds.ToString("0.0") + " 秒");
 			}
 			else

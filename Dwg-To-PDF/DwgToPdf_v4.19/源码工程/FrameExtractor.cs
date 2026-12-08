@@ -286,13 +286,18 @@ namespace DwgToPdf.Batch
 
         /// <summary>v4.17：写识别脚本。preferLoad=true 时用 (load "ASCII路径") 外部加载 LISP（快）；
         /// 否则把 LISP 内容内联进 .scr（兼容 load 不可用的环境）。返回 true = 实际用了 (load)。
-        /// 脚本尾部显式答 Y（放弃修改），防止会话结束写回源图（见 PlotSession.BuildScript 注释）。</summary>
+        /// 脚本尾部显式答 Y（放弃修改），防止会话结束写回源图（见 PlotSession.BuildScript 注释）。
+        ///
+        /// v4.19 修订十一（2026-12-07，用户现场）：preferLoad 之前先问 <see cref="LispSafety"/>。
+        /// SECURELOAD=1 且临时目录不在 TRUSTEDPATHS 时，(load) 会被安全加载策略拒绝（accore 下是静默拒绝，
+        /// 桌面 AutoCAD 下是弹窗卡死），此时**直接内联**，不再"先失败一轮再回退"——
+        /// 否则每批第一轮必然全失败、时间翻倍（这正是同事「生成 PDF 时间异常」的一半来源）。</summary>
         private bool WriteExtractScript(string lspPath, string tempDir, string callLine, string tag,
                                         bool preferLoad, out string scr)
         {
             string head = null;
             bool usedLoad = false;
-            if (preferLoad)
+            if (preferLoad && LispSafety.CanLoadFrom(tempDir))
             {
                 string tempLsp = EnsureLispInTemp(lspPath, tempDir);
                 if (tempLsp != null)

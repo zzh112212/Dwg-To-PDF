@@ -87,7 +87,8 @@ internal sealed partial class ConverterEngine
 			_mergedCacheEntries.Clear();
 		}
 		FrameCache.Save(null, list);
-		log?.WriteLine("[信息] 图框缓存：单会话新增 " + list.Count + " 条（全局缓存 " + FrameCache.GlobalPath + "）");
+		// v4.19 修订十二：只报结果（新增条数），不再出现"单会话"这类实现术语
+		log?.WriteLine("[信息] 图框记录：新增 " + list.Count + " 条");
 	}
 
 	// v4.12：删除"长时转换提醒"（原 v4.8 需求③ StartSlowRemind + SlowRemindSeconds 设置项）——
@@ -222,10 +223,16 @@ internal sealed partial class ConverterEngine
 					// v4.19：单会话出图 —— 未命中缓存（无图框）的图纸不再等阶段1，
 					// 直接在本会话里「识别→选纸→页面设置→导出」，每张少一次 accore 冷启。
 					// 命中缓存的图纸仍走两段式（本来就只需出图那一次冷启）。
+					// v4.19 修订十一（SECURELOAD 实测结论，2026-12-07）：合并会话要 (load) 3 个 lsp（≈45KB），
+					//   把它们内联进 .scr 会卡在未闭合表达式上等输入 —— 本机 SECURELOAD=1 实测 145 秒/张、
+					//   会话日志只解析到脚本的 ~11%（45,778B 只吃了约 4,900 字符）就再没动静。
+					//   所以"目录不受信任"时**不启用合并会话**，回落两段式：识别内联（32KB，实测 6 秒/张）
+					//   + 出图脚本（纯命令、不含 LISP）。这样既不 (load)、不弹框，也不会拖慢。
 					bool mergedPlot = print != null && useAccoreSetup && marginMm > 0.0
 						&& print.RasterImageDpi <= 0 && !hasBox
 						&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_SPLIT_SESSION"), "1", StringComparison.Ordinal)
-						&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_COM_SHADE"), "1", StringComparison.Ordinal);
+						&& !string.Equals(Environment.GetEnvironmentVariable("DWGTOPDF_COM_SHADE"), "1", StringComparison.Ordinal)
+						&& LispSafety.CanLoadFrom(MergedPlotSession.LspDir());
 					if (mergedPlot)
 					{
 						try
@@ -253,8 +260,9 @@ internal sealed partial class ConverterEngine
 									if (!string.IsNullOrEmpty(mr.Media)
 										&& !string.Equals(mr.Media, ps.Media, StringComparison.OrdinalIgnoreCase))
 									{
-										log.WriteLine("[提示] " + name + " —— 单会话选纸(" + mr.Media + ")与 C# 选纸("
-											+ ps.Media + ")不一致，已按 C# 结果写入记录（PDF 由会话内 LISP 按 " + mr.Media + " 出图）");
+										// v4.19 修订十二：只报"不一致 + 各自取值"，不解释内部由谁出图
+										log.WriteLine("[提示] " + name + " —— 选纸判定不一致（记录按 " + ps.Media
+											+ "，出图按 " + mr.Media + "）");
 									}
 									// 记录/日志要用 entry 里的图框尺寸与来源：本条来自会话内识别，回填成同结构
 									entry = AddMergedCacheEntry(src, box) ?? entry;
@@ -266,7 +274,9 @@ internal sealed partial class ConverterEngine
 								ok = false;
 								reason = mr.Reason;
 							}
-							if (ok) log.WriteLine("[信息] " + name + " —— 单会话出图（识别+出图同一会话）");
+							// v4.19 修订十二：成功日志只写结果与耗时（原"单会话出图（识别+出图同一会话）"属实现细节）
+							if (ok) log.WriteLine("[信息] " + name + " —— 已出图（"
+								+ fileSw.Elapsed.TotalSeconds.ToString("0.0") + " 秒）");
 						}
 						catch (OperationCanceledException)
 						{
@@ -463,7 +473,8 @@ internal sealed partial class ConverterEngine
 							{
 								// v4.18 修订四：硬停已结束工具自启实例 → 丢弃该实例引用，
 								// 下一张图会重建（热备池：其余 worker 的实例仍在，可继续接图）。
-								try { fallbackConv.Shutdown(); } catch { }
+								// v4.19 修订十：自愈层可能已判定实例失联并置空，这里必须判空（否则 NRE 被外层 catch 吞成"失败"）
+								if (fallbackConv != null) { try { fallbackConv.Shutdown(); } catch { } }
 								fallbackConv = null;
 								timedOut = true;
 								ReportTimeoutReturn();
@@ -611,6 +622,12 @@ internal sealed partial class ConverterEngine
 	{
 		reason = "";
 		instanceKilled = false;
+		// v4.19 修订十：本批已熔断 → 直接按失败返回，让上层走 accore 重试，绝不逐张重演 COM。
+		if (_comCircuit.Disabled)
+		{
+			reason = "本批已停用 COM 兜底（自动修复未成功），按 accoreconsole 结果判失败";
+			return false;
+		}
 		bool gateEntered = false;
 		try
 		{
@@ -622,45 +639,78 @@ internal sealed partial class ConverterEngine
 			gateEntered = true;
 			if (_cancelRequested) { reason = "已停止"; return false; }
 			OleMsgFilter.Install();
-			if (conv == null) conv = new CadConverter();
-			var c = conv;   // ref 参数不能在 lambda 中捕获，取局部变量
 
-			CadResult r;
-			if (timeoutSec > 0 && c.OwnsInstance)
+			// v4.19 修订十：创建实例失败先自愈（/regserver → 启动并附加），成功则继续，不再把文件判死。
+			if (!EnsureCadConverter(ref conv, log, out string ensureWhy))
 			{
-				// v4.18 修订四（2026-12-05，用户决策：超时硬停 + 只对工具自启实例）：
-				//   COM 的 PlotToFile 是同步阻塞调用，协作式超时（返回后判定）无法中止正在光栅化的图纸。
-				//   把转换投递到线程池，主线程按 timeoutSec 等待；超时则结束该 worker 自启的 acad 实例
-				//   （校验 PID 归属 + 进程名，绝不碰用户实例），阻塞中的 COM 调用随之抛 RPC 错误返回。
-				//   附加到用户实例（OwnsInstance=false）时不走此路径，保持协作式，绝不误杀用户 AutoCAD。
-				var task = System.Threading.Tasks.Task.Run(() => c.Convert(dwg, pdf,
-					msg => { try { log?.WriteLine("[COM] " + System.IO.Path.GetFileName(dwg) + " " + msg); } catch { } },
-					tight, print,
-					string.IsNullOrEmpty(plotterOverride) ? PrintQuality.StandardPlotterName : plotterOverride,
-					knownLl, knownUr));
-				if (!task.Wait(timeoutSec * 1000))
+				reason = ensureWhy;
+				return false;
+			}
+
+			for (int attempt = 1; attempt <= 2; attempt++)
+			{
+				var c = conv;   // ref 参数不能在 lambda 中捕获，取局部变量
+				CadResult r;
+				if (timeoutSec > 0 && c.OwnsInstance)
 				{
-					int killed = c.KillOwnedInstanceOnTimeout();
-					instanceKilled = killed > 0;
-					// 即便 Kill 返回 0（进程已退出），也按超时处理：丢弃本次调用结果。
-					reason = "转换超时（>" + timeoutSec + " 秒），已中止当前图纸"
-						+ (instanceKilled ? "（已结束工具自启实例）" : "");
-					log?.WriteLine("[警告] " + System.IO.Path.GetFileName(dwg) + " —— " + reason);
-					try { task.Wait(5000); } catch { }   // 给被杀实例的 COM 调用一点收尾时间，避免残留线程
+					// v4.18 修订四（2026-12-05，用户决策：超时硬停 + 只对工具自启实例）：
+					//   COM 的 PlotToFile 是同步阻塞调用，协作式超时（返回后判定）无法中止正在光栅化的图纸。
+					//   把转换投递到线程池，主线程按 timeoutSec 等待；超时则结束该 worker 自启的 acad 实例
+					//   （校验 PID 归属 + 进程名，绝不碰用户实例），阻塞中的 COM 调用随之抛 RPC 错误返回。
+					//   附加到用户实例（OwnsInstance=false）时不走此路径，保持协作式，绝不误杀用户 AutoCAD。
+					var task = System.Threading.Tasks.Task.Run(() => c.Convert(dwg, pdf,
+						msg => { try { log?.WriteLine("[COM] " + System.IO.Path.GetFileName(dwg) + " " + msg); } catch { } },
+						tight, print,
+						string.IsNullOrEmpty(plotterOverride) ? PrintQuality.StandardPlotterName : plotterOverride,
+						knownLl, knownUr));
+					if (!task.Wait(timeoutSec * 1000))
+					{
+						int killed = c.KillOwnedInstanceOnTimeout();
+						instanceKilled = killed > 0;
+						// 即便 Kill 返回 0（进程已退出），也按超时处理：丢弃本次调用结果。
+						reason = "转换超时（>" + timeoutSec + " 秒），已中止当前图纸"
+							+ (instanceKilled ? "（已结束工具自启实例）" : "");
+						log?.WriteLine("[警告] " + System.IO.Path.GetFileName(dwg) + " —— " + reason);
+						try { task.Wait(5000); } catch { }   // 给被杀实例的 COM 调用一点收尾时间，避免残留线程
+						// 超时不算「通道坏了」（大图/高清本就慢），由调用方按超时退回；实例由调用方收尾丢弃。
+						return false;
+					}
+					r = task.Result;
+				}
+				else
+				{
+					r = c.Convert(dwg, pdf,
+						msg => { try { log?.WriteLine("[COM] " + System.IO.Path.GetFileName(dwg) + " " + msg); } catch { } },
+						tight, print,
+						string.IsNullOrEmpty(plotterOverride) ? PrintQuality.StandardPlotterName : plotterOverride,
+						knownLl, knownUr);
+				}
+				if (r.Ok)
+				{
+					reason = "";
+					_comCircuit.RecordSuccess();
+					return true;
+				}
+				reason = r.Message ?? "COM 转换失败";
+
+				// v4.19 修订十：实例失联（RPC 服务器不可用 / 服务器执行失败）→ 丢弃重建，重试一次。
+				// 同事现场就是这么被拖慢的：实例死了以后每张图都在死实例上超时 + 重试。
+				ComFault fault = ComRepair.ClassifyText(reason);
+				bool deadInstance = fault == ComFault.RpcUnavailable || ComRepair.IsRegistrationFault(fault);
+				if (!deadInstance) return false;
+				DiscardConverter(ref conv, log);
+				bool justDisabled = _comCircuit.RecordFailure();
+				if (justDisabled)
+					log?.WriteLine("[自愈] COM 兜底连续失败，本批后续图纸停用 COM 兜底（只走 accoreconsole），避免每张白等。触发原因：" + reason);
+				if (attempt >= 2 || _comCircuit.Disabled) return false;
+				log?.WriteLine("[自愈] " + System.IO.Path.GetFileName(dwg) + " —— " + ComRepair.Name(fault)
+					+ "，已丢弃该实例并重建后重试本图");
+				if (!EnsureCadConverter(ref conv, log, out string retryWhy))
+				{
+					reason = retryWhy;
 					return false;
 				}
-				r = task.Result;
 			}
-			else
-			{
-				r = c.Convert(dwg, pdf,
-					msg => { try { log?.WriteLine("[COM] " + System.IO.Path.GetFileName(dwg) + " " + msg); } catch { } },
-					tight, print,
-					string.IsNullOrEmpty(plotterOverride) ? PrintQuality.StandardPlotterName : plotterOverride,
-					knownLl, knownUr);
-			}
-			if (r.Ok) { reason = ""; return true; }
-			reason = r.Message ?? "COM 转换失败";
 			return false;
 		}
 		catch (Exception ex)
@@ -673,6 +723,60 @@ internal sealed partial class ConverterEngine
 		{
 			if (gateEntered) try { _fallbackGate.Release(); } catch { }
 		}
+	}
+
+	/// <summary>v4.19 修订十：拿到可用的 COM 转换器（含自愈）。
+	/// 创建失败时按故障类型自动修复（/regserver → 启动一次 AutoCAD 并 ROT 附加），
+	/// 每批最多一次；修复不成则记一次熔断失败并返回可读原因（含注册表现状，便于同事远端排查）。</summary>
+	private bool EnsureCadConverter(ref CadConverter conv, LogWriter log, out string why)
+	{
+		why = "";
+		if (conv != null) return true;
+		try
+		{
+			conv = new CadConverter();
+			return true;
+		}
+		catch (Exception exCreate)
+		{
+			ComFault fault = ComRepair.Classify(exCreate);
+			log?.WriteLine("[自愈] AutoCAD COM 启动失败（" + ComRepair.Name(fault) + "），先尝试自动修复，不再直接判失败");
+			RepairOutcome outcome = ComRepair.TryRepair(fault, msg => { try { log?.WriteLine(msg); } catch { } });
+			if (outcome.Repaired)
+			{
+				try
+				{
+					conv = outcome.AttachedApp != null
+						? CadConverter.AttachOwned(outcome.AttachedApp, outcome.OwnedPids)
+						: new CadConverter();
+					log?.WriteLine("[自愈] " + outcome.ShortReason + "，继续出图");
+					return true;
+				}
+				catch (Exception exRetry)
+				{
+					why = "自动修复后仍无法创建 AutoCAD 实例：" + exRetry.Message
+						+ "（自愈记录：" + outcome.ShortReason + "）";
+				}
+			}
+			else
+			{
+				why = "AutoCAD 启动失败，自动修复未成功：" + outcome.ShortReason;
+			}
+			bool justDisabled = _comCircuit.RecordFailure();
+			if (justDisabled)
+				log?.WriteLine("[自愈] COM 兜底连续失败，本批后续图纸停用 COM 兜底（只走 accoreconsole），避免每张白等一分钟。");
+			try { why += "\n注册表现状：\n" + ComRepair.Diagnose(); } catch { }
+			return false;
+		}
+	}
+
+	/// <summary>v4.19 修订十：丢弃不可信的 COM 实例（失联/超时/注册异常），下一张重新创建。</summary>
+	private static void DiscardConverter(ref CadConverter conv, LogWriter log)
+	{
+		if (conv == null) return;
+		try { conv.Shutdown(); }
+		catch (Exception ex) { try { log?.WriteLine("[自愈] 关闭旧实例失败（忽略）：" + ex.Message); } catch { } }
+		conv = null;
 	}
 
 	/// <summary>整批回退 COM（accoreconsole 不可用）。批次/线程编排等同 v2.3.1，WorkerLoop 为 v2.3.1 原逻辑。</summary>
@@ -724,7 +828,9 @@ internal sealed partial class ConverterEngine
 			}
 			else
 			{
-				cadConverter = new CadConverter();
+				// v4.19 修订十：整批 COM 模式下创建失败也要先自愈，不能一个 worker 挂掉就整批不出图
+				if (!EnsureCadConverter(ref cadConverter, log, out string ensureWhy))
+					throw new InvalidOperationException(ensureWhy);
 			}
 			int num = Interlocked.Increment(ref booted[0]);
 			progress.Report(new ProgressUpdate

@@ -56,7 +56,15 @@ namespace DwgToPdf.Batch
                 string workDir = Path.Combine(tempDir, "mgwork_" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(workDir);
                 Directory.CreateDirectory(tempDir);
-                File.WriteAllText(scrPath, BuildScript(outTxt, plotter, ctb, marginMm, blockFlag, extraBlocks, lineweights, company), Gb2312);
+                // v4.19 修订十一（SECURELOAD 实测，2026-12-07）：**不再内联**这 3 个 lsp。
+                //   实测（本机 SECURELOAD=1、目录不受信任）：内联脚本 45,778B 会让 accoreconsole 卡在
+                //   未闭合表达式的续行等待上，145 秒/张；而 (load) 又会被安全加载拒绝。
+                //   正解由调用方保证：LispSafety 判定"不能 load"时不启用本会话，回落两段式
+                //  （识别内联 32KB 已验证 6 秒/张，出图脚本纯命令、不含 LISP）。
+                //   这里保留 inlineLisp 参数只为脚本构造断言（BuildScript 单测），生产路径恒 false。
+                bool inlineLisp = false;
+                File.WriteAllText(scrPath, BuildScript(outTxt, plotter, ctb, marginMm, blockFlag, extraBlocks,
+                    lineweights, company, inlineLisp), Gb2312);
                 res.LogPath = Path.Combine(workDir, "session.log");
                 string stdout = RunSession(dwg, scrPath, workDir, res.LogPath, isCancelled);
                 if (!string.IsNullOrEmpty(stdout) && stdout.IndexOf("PDFDIRECT:COMPANY-MISS", StringComparison.Ordinal) >= 0)
@@ -109,9 +117,13 @@ namespace DwgToPdf.Batch
             }
         }
 
-        /// <summary>生成 .scr：加载两版识别 lsp + 本文件 lsp，然后一次 pd-try 完成全部步骤。</summary>
+        /// <summary>生成 .scr：加载两版识别 lsp + 本文件 lsp，然后一次 pd-try 完成全部步骤。
+        /// <paramref name="inlineLisp"/>=true 时**把 lsp 内容内联进脚本**，改用 (load) 外部文件：
+        /// v4.19 修订十一（SECURELOAD=1 且目录不在 TRUSTEDPATHS 时 (load) 会被安全加载策略拒绝，
+        /// accore 下静默失败 → 整张图识别不到图框 → 白跑一轮并回退，批量时间异常）。</summary>
         internal static string BuildScript(string outTxt, string plotter, string ctb, double marginMm,
-                                           string blockFlag, string extraBlocks, bool lineweights, bool company)
+                                           string blockFlag, string extraBlocks, bool lineweights, bool company,
+                                           bool inlineLisp = false)
         {
             string Fmt(double v) => v.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
             string Q(string path) => "\"" + path.Replace("\\", "/") + "\"";
@@ -124,17 +136,37 @@ namespace DwgToPdf.Batch
                 ";margin=" + Fmt(marginMm),
                 ";company=" + (company ? "1" : "0"),
                 ";ver=plotdirect-v419",
-                "(load " + Q(LspPath("extframe_company.lsp")) + ")",
-                "(load " + Q(LspPath("extframe.lsp")) + ")",
-                "(load " + Q(LspPath("plotdirect.lsp")) + ")",
-                "(pd-try " + Q(outTxt) + " " + Fmt(marginMm) + " \"" + plotter + "\" \"" + ctb + "\" \""
-                    + blockFlag + "\" \"" + extraBlocks + "\" " + (lineweights ? "1" : "0") + " " + (company ? "1" : "0") + ")",
-                "(princ)",
-                "QUIT",
-                "Y",     // 放弃修改：绝不让工具写回源图纸（同 PlotSession）
+                ";lisp=" + (inlineLisp ? "inline" : "load"),
             };
+            foreach (string name in new[] { "extframe_company.lsp", "extframe.lsp", "plotdirect.lsp" })
+            {
+                string body = inlineLisp ? TryReadLsp(name) : null;
+                if (body != null) lines.Add(body);
+                else lines.Add("(load " + Q(LspPath(name)) + ")");   // 内联读不到 → 该文件仍退回 (load)
+            }
+            lines.Add("(pd-try " + Q(outTxt) + " " + Fmt(marginMm) + " \"" + plotter + "\" \"" + ctb + "\" \""
+                    + blockFlag + "\" \"" + extraBlocks + "\" " + (lineweights ? "1" : "0") + " " + (company ? "1" : "0") + ")");
+            lines.Add("(princ)");
+            lines.Add("QUIT");
+            lines.Add("Y");     // 放弃修改：绝不让工具写回源图纸（同 PlotSession）
             return string.Join("\n", lines) + "\n";
         }
+
+        /// <summary>v4.19 修订十一：读取 lsp 全文用于内联（GB2312，与 .scr 写出编码一致）。
+        /// 读不到或内容不像 LISP（无 defun）返回 null，由调用方退回 (load)。</summary>
+        internal static string TryReadLsp(string name)
+        {
+            try
+            {
+                string p = LspPath(name);
+                if (string.IsNullOrEmpty(p) || !File.Exists(p)) return null;
+                string s = File.ReadAllText(p, Gb2312);
+                if (string.IsNullOrWhiteSpace(s) || s.IndexOf("defun", StringComparison.OrdinalIgnoreCase) < 0) return null;
+                return s.TrimEnd() + "\n";
+            }
+            catch { return null; }
+        }
+
 
         /// <summary>lsp 定位：优先 exe 所在目录（发布目录），再退源码目录（自测直接跑 bin 时）。</summary>
         internal static string LspPath(string name)
@@ -149,6 +181,13 @@ namespace DwgToPdf.Batch
                 if (File.Exists(p)) return p;
             }
             return p;
+        }
+
+        /// <summary>lsp 所在目录（安全加载策略按"目录"判定，不按文件）。</summary>
+        internal static string LspDir()
+        {
+            string p = LspPath("plotdirect.lsp");
+            return string.IsNullOrEmpty(p) ? "" : (Path.GetDirectoryName(p) ?? "");
         }
 
         /// <summary>运行会话：捕获 stdout（含 PDFDIRECT 标记）+ 写日志 + 取消/超时。</summary>

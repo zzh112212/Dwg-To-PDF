@@ -37,8 +37,17 @@
     <Compile Include="..\源码工程\CadConverter.cs" Link="src\CadConverter.cs" />
     <Compile Include="..\源码工程\CadResult.cs" Link="src\CadResult.cs" />
     <Compile Include="..\源码工程\ComStarter.cs" Link="src\ComStarter.cs" />
+    <!-- v4.19 修订十：COM 故障自愈（故障分类 / 注册修复 / 自愈预算 / 熔断） -->
+    <Compile Include="..\源码工程\ComRepair.cs" Link="src\ComRepair.cs" />
+    <!-- v4.19 修订十一：安全加载(SECURELOAD) 只读判定（决定 LISP 走 load 还是内联） -->
+    <Compile Include="..\源码工程\LispSafety.cs" Link="src\LispSafety.cs" />
     <Compile Include="..\源码工程\Late.cs" Link="src\Late.cs" />
     <Compile Include="..\源码工程\LogWriter.cs" Link="src\LogWriter.cs" />
+    <Compile Include="..\源码工程\DetailLog.cs" Link="src\DetailLog.cs" />
+    <!-- v4.19 修订十二：设置窗口 UI 探针要实例化窗体，需其控件与主题 -->
+    <Compile Include="..\源码工程\SettingsForm.cs" Link="src\SettingsForm.cs" />
+    <Compile Include="..\源码工程\UiTheme.cs" Link="src\UiTheme.cs" />
+    <Compile Include="..\源码工程\UiWidgets.cs" Link="src\UiWidgets.cs" />
     <Compile Include="..\源码工程\OleMsgFilter.cs" Link="src\OleMsgFilter.cs" />
     <Compile Include="..\源码工程\ProgressUpdate.cs" Link="src\ProgressUpdate.cs" />
     <Compile Include="..\源码工程\ItemStatus.cs" Link="src\ItemStatus.cs" />

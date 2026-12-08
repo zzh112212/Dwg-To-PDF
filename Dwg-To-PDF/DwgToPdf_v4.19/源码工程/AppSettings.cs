@@ -46,8 +46,10 @@ public class AppSettings
 
     /// <summary>v4.12：单张转换超时秒数（0=不限制）。超时则中止该张并退回「待处理」栏。
     /// 新键（不复用 SlowFileRemindSeconds），默认 0 避免旧配置 30 秒直接导致大量中止。
-    /// v4.18 修订六（用户要求）：默认 0 → 15 秒（accore 单张实测 2~3 秒，15 秒足够；超时即硬停该张）。</summary>
-    public int ConvertTimeoutSeconds { get; set; } = 15;
+    /// v4.18 修订六（用户要求）：默认 0 → 15 秒（accore 单张实测 2~3 秒，15 秒足够；超时即硬停该张）。
+    /// v4.19 修订十一（用户插播要求，2026-12-07）：初始默认 15 → **30 秒**（大图/高清/COM 兜底更从容，
+    /// 真卡死时仍能硬停）。老配置里仍是旧默认 15 的迁移成 30；用户手动改过的值保留。</summary>
+    public int ConvertTimeoutSeconds { get; set; } = 30;
 
     // === v4.6：界面状态记忆（记住上次使用状态，启动自动恢复） ===
 
@@ -100,6 +102,28 @@ public class AppSettings
     /// v4.11 起默认开；v4.12 一度改为 false（识别 +45%）；v4.18 修订六（用户要求）恢复默认 true。</summary>
     public bool BlockFrame { get; set; } = true;
 
+    /// <summary>v4.19 修订十二（用户要求：两种脚本加载方式放进设置，不再只能靠环境变量/自动判断）：
+    ///   · 0=自动（默认）——按 AutoCAD 安全加载设置判断，非受信任目录自动内联，最稳；
+    ///   · 1=加载文件 —— 强制 (load)；系统安全加载开启时可能提示"安全加载"，仅排障/受信任环境用；
+    ///   · 2=内联执行 —— 不加载外部文件，直接发送脚本内容；不弹提示，脚本较大时略慢（~0.4 秒/张）。
+    /// 旧配置没有该字段 → 反序列化后即 0（自动），行为与升级前完全一致，无需迁移。</summary>
+    public int LispLoadMode { get; set; } = LispLoadAuto;
+
+    public const int LispLoadAuto = 0;
+    public const int LispLoadFile = 1;
+    public const int LispLoadInline = 2;
+
+    /// <summary>加载方式的中文名（设置窗口/日志/自测共用，避免多处硬编码漂移）。</summary>
+    public static string LispLoadModeName(int mode)
+    {
+        switch (mode)
+        {
+            case LispLoadFile: return "加载文件";
+            case LispLoadInline: return "内联执行";
+            default: return "自动";
+        }
+    }
+
     /// <summary>v4.6：窗口位置/大小（启动恢复）。HasValue=false 表示未记录过，走默认居中。</summary>
     public int? WinLeft { get; set; }
     public int? WinTop { get; set; }
@@ -134,7 +158,7 @@ public class AppSettings
     public const int SettingsRevisionDefaults = 2;
 
     /// <summary>当前设置结构版本。v4.19：质检改三档（默认关）+ 识别与出图合并（默认开）。</summary>
-    public const int SettingsRevisionCurrent = 4;
+    public const int SettingsRevisionCurrent = 5;
 
     /// <summary>settings.json 路径：%APPDATA%\DwgToPdf\settings.json</summary>
     public static string DefaultPath
@@ -224,7 +248,8 @@ public class AppSettings
     }
 
     /// <summary>v4.18 修订六 / 修订七 / v4.19：老配置 → 新默认值的分段一次性迁移。
-    /// 按版本号逐档升级：<2 覆盖五项默认值；<3 覆盖 PDF 子文件夹模板；<4 质检改三档（默认关）+ 合并会话。
+    /// 按版本号逐档升级：<2 覆盖五项默认值；<3 覆盖 PDF 子文件夹模板；<4 质检改三档（默认关）+ 合并会话；
+    /// <5 单张转换超时默认 15→30 秒。
     /// 已是 revision 2 的配置**不会**被再次覆盖那五项——用户此后手改的值必须留住。
     /// 其余字段（输出目录、窗口位置、块名列表等）一概不动。</summary>
     private void ApplyRevisionDefaults()
@@ -235,7 +260,7 @@ public class AppSettings
             QualityMinFileSizeBytes = 5 * 1024;
             RasterImageDpi = 0;
             VectorQualityDpi = 1200;
-            ConvertTimeoutSeconds = 15;
+            ConvertTimeoutSeconds = 30;
             BlockFrame = true;
         }
         if (rev < 3)
@@ -248,6 +273,12 @@ public class AppSettings
             // v4.19（用户要求）：质检由布尔「开」改为三档，默认「关」（连 5KB 闸门一起关）；
             // 合并识别与出图为单会话——v4.19 修订九 起该行为已固定，不再有字段可迁移。
             QualityCheckLevel = QualityLevelOff;
+        }
+        if (rev < 5)
+        {
+            // v4.19 修订十一（用户插播要求，2026-12-07）：单张转换超时默认 15 → 30 秒。
+            // 只改"仍是旧默认 15"的配置；用户手动设过 20/40/0 的一律保留（0=不限制，绝不能被改成 30）。
+            if (ConvertTimeoutSeconds == 15) ConvertTimeoutSeconds = 30;
         }
         SettingsRevision = SettingsRevisionCurrent;
     }

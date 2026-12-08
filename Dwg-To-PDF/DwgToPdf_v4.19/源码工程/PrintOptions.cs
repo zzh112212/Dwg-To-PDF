@@ -30,6 +30,11 @@ internal sealed class PrintOptions
     // v4.19 修订九：识别与出图合并已固定开启（用户要求删掉界面开关），本类不再有 MergeSession 属性。
     // 需要临时回退两段式排查时用环境变量 DWGTOPDF_SPLIT_SESSION=1。
 
+    /// <summary>v4.19 修订十二（用户要求）：脚本加载方式 —— 0=自动 / 1=加载文件 / 2=内联执行。
+    /// 由 AppSettings.LispLoadMode 注入。引擎在每轮开头交给 LispSafety.SetMode，
+    /// 决定识别与出图脚本是 (load) 文件还是把内容直接发送执行。</summary>
+    public int LispLoadMode { get; set; } = AppSettings.LispLoadAuto;
+
     /// <summary>v4.3：识别块图框（默认关闭，UI 手动勾选开启）。开启时 extframe.lsp
     /// 展开 INSERT 块定义收集图框端点，应对图框是块引用（如 EQWE）的图纸；
     /// 关闭时保持旧行为（只认 LWPOLYLINE/LINE）。开启会拖慢识别阶段。</summary>
@@ -73,8 +78,9 @@ internal sealed class PrintOptions
     /// <summary>v4.12：单张转换超时秒数（0=不限制，默认）。单张转换耗时超过该值时**中止该张**
     /// （杀掉其 accoreconsole 会话），并把该文件退回 UI「待处理」栏，用户可稍后单独转换。
     /// 取代原"长时提醒"（只提示不处理）。来自 settings.json 的「设置」→「转换超时」。
-    /// 注：这里的默认值保持 0（不限制）——用户默认的 15 秒由 AppSettings.ConvertTimeoutSeconds
-    /// 在 MainForm 组装 PrintOptions 时注入；自测里直接 new PrintOptions 不应被默认超时干扰。</summary>
+    /// 注：这里的默认值保持 0（不限制）——用户默认的 30 秒（v4.19 修订十一起，原 15 秒）由
+    /// AppSettings.ConvertTimeoutSeconds 在 MainForm 组装 PrintOptions 时注入；自测里直接
+    /// new PrintOptions 不应被默认超时干扰。</summary>
     public int ConvertTimeoutSeconds { get; set; } = 0;
 
     /// <summary>v4.12：本轮忽略"大文件阈值"与"单张转换超时"限制。

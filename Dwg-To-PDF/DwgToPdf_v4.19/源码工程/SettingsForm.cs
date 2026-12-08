@@ -46,6 +46,8 @@ public class SettingsForm : Form
     private SegmentedControl _setSegMargin, _setSegColor, _setSegMode;
     // v4.19：质量核查由「开/关」开关改为三档分段控件（关/低/高）
     private SegmentedControl _setSegQuality;
+    // v4.19 修订十二：脚本加载方式（自动 / 加载文件 / 内联执行）——原只能按系统安全设置自动判断
+    private SegmentedControl _setSegLispMode;
     private ToggleSwitch _setChkLineWeight, _setChkBlockFrame;
 
     /// <summary>用户点"保存"后返回的设置对象；"取消"时为 null。</summary>
@@ -296,12 +298,13 @@ public class SettingsForm : Form
     /// 这里建的是**独立控件实例**，不借用 MainForm 的控件（跨 Form 改 Parent 会在 Dispose 时销毁它们）。
     /// 值通过 AppSettings 的 MarginOn/ColorIndex/ModeIndex/LineWeight/QualityCheckLevel/BlockFrame
     /// 六字段双向传递（v4.19：质量核查改为三档；v4.19 修订九：删掉「识别与出图合并」开关，
-    /// 该行为固定开启，不再由设置窗口控制）。</summary>
+    /// 该行为固定开启，不再由设置窗口控制）。
+    /// v4.19 修订十二（用户要求）：新增第 7 行「脚本加载」——auto/加载文件/内联执行 三档。</summary>
     private Panel BuildStylePage()
     {
         Panel page = NewPage();
-        var tbl = NewFieldTable(6, 38, 38, 38, 38, 38, 38);
-        int[] heights = { 38, 38, 38, 38, 38, 38 };
+        var tbl = NewFieldTable(7, 38, 38, 38, 38, 38, 38, 38);
+        int[] heights = { 38, 38, 38, 38, 38, 38, 38 };
         for (int i = 0; i < heights.Length; i++)
             tbl.RowStyles.Add(new RowStyle(SizeType.Absolute, DpiUtil.Scale(heights[i])));
 
@@ -356,6 +359,21 @@ public class SettingsForm : Form
         _setChkBlockFrame.Width = _setChkBlockFrame.PreferredWidth;
         tip.SetToolTip(_setChkBlockFrame, "图框为 INSERT 块时启用（默认开启）；会明显拖慢识别（实测 +45%）。");
         tbl.Controls.Add(_setChkBlockFrame, 1, 5);
+
+        // 脚本加载方式（v4.19 修订十二，用户要求：原来只能按系统安全设置自动判断，两种模式现放进设置）
+        tbl.Controls.Add(FieldLabel("脚本加载"), 0, 6);
+        _setSegLispMode = new SegmentedControl
+        {
+            Height = DpiUtil.Scale(32),
+            Width = DpiUtil.Scale(260),
+            Anchor = AnchorStyles.Left
+        };
+        _setSegLispMode.SetItems("自动", "加载文件", "内联执行");
+        tip.SetToolTip(_setSegLispMode,
+            "自动：按 AutoCAD 安全设置判断，不受信任的目录自动改用内联（默认，最稳）。\r\n" +
+            "加载文件：强制以文件方式加载脚本；安全加载开启时会弹出提示，仅排障用。\r\n" +
+            "内联执行：不加载文件，直接把脚本内容发给 AutoCAD；不弹提示，脚本较大时略慢。");
+        tbl.Controls.Add(_setSegLispMode, 1, 6);
 
         page.Controls.Add(tbl);
         return page;
@@ -618,6 +636,9 @@ public class SettingsForm : Form
         _setChkLineWeight.Checked = s.LineWeight;
         // v4.19：质检三档（缺字段/坏值一律落到「关」）
         _setSegQuality.SelectedIndex = Math.Max(0, Math.Min(2, s.QualityCheckLevel));
+        // v4.19 修订十二：脚本加载方式（缺字段/坏值一律落到「自动」，与升级前行为一致）
+        _setSegLispMode.SelectedIndex = (s.LispLoadMode >= AppSettings.LispLoadAuto && s.LispLoadMode <= AppSettings.LispLoadInline)
+            ? s.LispLoadMode : AppSettings.LispLoadAuto;
         _setChkBlockFrame.Checked = s.BlockFrame;
 
         // KB 显示：bytes / 1024；夹紧到控件 Min/Max——settings.json 手写越界值（0 或超上限）时打开窗口会崩
@@ -682,6 +703,9 @@ public class SettingsForm : Form
             ModeIndex = _setSegMode.SelectedIndex,
             LineWeight = _setChkLineWeight.Checked,
             QualityCheckLevel = Math.Max(0, Math.Min(2, _setSegQuality.SelectedIndex)),
+            // v4.19 修订十二：脚本加载方式（0 自动 / 1 加载文件 / 2 内联执行）
+            LispLoadMode = Math.Max(AppSettings.LispLoadAuto,
+                Math.Min(AppSettings.LispLoadInline, _setSegLispMode.SelectedIndex)),
             BlockFrame = _setChkBlockFrame.Checked,
 
             // —— 从原设置继承（其余主界面选项 / 窗口状态）——

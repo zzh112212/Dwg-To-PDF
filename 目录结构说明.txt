@@ -426,9 +426,9 @@ Dwg-To-PDF\
 │  │  ├─ PdfContentCheck.cs      质检三档 CheckLevel（关/低/高）
 │  │  ├─ Concurrency.cs          并发上限（PlotMax=8，v4.19 未改）
 │  │  └─ …（其余 .cs、extframe*.lsp、公司图框标准库.json 同 v4.18）
-│  ├─ 自测试工程\                SelfTest（默认断言 181 条）
+│  ├─ 自测试工程\                SelfTest（默认断言 235 条）
 │  └─ DWG TO PDF_v4.19\          交付物
-│     · DwgToPdf.exe（253,952 B；md5 a7b554965c69b0596dfd842f042958bf）
+│     · DwgToPdf.exe（273,920 B；md5 d0198c70936d8921a411646748ee181d）
 │     · plotdirect.lsp           【必须随 exe 分发，缺它单会话出图会失败】
 │     · extframe.lsp / extframe_company.lsp / 公司图框标准库.json / DwgToPdf.exe.config
 │     · 运行说明.txt（用户文档，新增十九节）
@@ -468,7 +468,7 @@ Dwg-To-PDF\
     源码工程\ConverterEngine.Plot.cs       （改）WorkerLoopV3 取件后申请槽位，try/finally 归还
     源码工程\ComStarter.cs                 （改）新增 OwnedPidWindowMs = 30000
     源码工程\CadConverter.cs               （改）自启实例 PID 捕获窗口 4s → 30s，降级时告警
-    自测试工程\Program.cs                  （改）新增 21 条断言（v4.19r 前缀），累计 181 条
+    自测试工程\Program.cs                  （改）新增 21 条断言（v4.19r 前缀），累计 181 条（修订十后 207 条）
     自测试工程\SelfTest.csproj             （改）加入 PlotGate.cs 链接
 
   二、交付目录
@@ -481,3 +481,130 @@ Dwg-To-PDF\
 
     图框缓存仍为 %APPDATA%\DwgToPdf\cache\frame_cache.json（单文件、5000 条 LRU 上限）。
     本版不新增任何设置项，SettingsRevision 仍为 4。
+十四、v4.19 修订十（2026-12-07）源码与交付目录增量
+
+  一、源码工程新增 / 改动
+
+    源码工程\ComRepair.cs                （新增）COM 故障自愈：故障分类 / 注册表诊断 /
+                                                /regserver / 启动 AutoCAD 并 ROT 附加 /
+                                                每批预算；同文件另含 ComCircuit 熔断器
+    源码工程\ComStarter.cs               （改）公开 Candidates；StartNewInstance 保留真异常为
+                                                InnerException；新增 KillNewAcadSince；
+                                                诊断钩子 DWGTOPDF_COM_FORCE_FAULT=1|2
+    源码工程\ConverterEngine.cs          （改）新增 _comCircuit，每批 Reset 熔断与自愈预算
+    源码工程\ConverterEngine.Plot.cs     （改）FallbackComPersistent 加熔断闸门、EnsureCadConverter
+                                                自愈、DiscardConverter 重建重试；WorkerLoop 同步
+    源码工程\CadConverter.cs             （改）AttachOwned(app, ownedPids)
+    源码工程\PageSetupPreprocessor.cs    （改）COM 启动改走 ComRepair.StartWithRepair
+    源码工程\EnvironmentSelfCheck.cs     （改）先验证→失败自愈→再验证；删重复的 TryRunRegserver
+    自测试工程\Program.cs                （改）新增 26 条断言（v4.19q 前缀），累计 207 条；
+                                                新增 --com-repair 探针与 DWGTOPDF_TIGHT=1 钩子
+    自测试工程\SelfTest.csproj           （改）加入 ComRepair.cs 链接
+
+  二、交付目录
+
+    DWG TO PDF_v4.19\DwgToPdf.exe        266,752 B / md5 1565d68994bb79a124117675eb90afc0
+    DWG TO PDF_v4.19\plotdirect.lsp      未变（md5 cac872d5229d1e67a35c24ecb850dbe6），
+                                          必须与 exe 同目录
+
+  三、行为变化（用户可见）
+
+    · 出图时若 AutoCAD COM 启动失败，程序先自动修一次（/regserver → 启动一次 AutoCAD 并附加），
+      修好就继续出图，不再直接把该图判失败。
+    · 若修不好：本批后续图纸自动停用 COM 兜底（只走 accoreconsole），不再逐张白等 30~60 秒。
+    · 失败原因里会带「注册表现状」逐条清单，可直接截图给维护方定位。
+    · 本版不新增设置项，SettingsRevision 仍为 4。
+十五、v4.19 修订十一（2026-12-07）源码与交付目录增量
+
+  一、源码工程新增 / 改动
+
+    源码工程\LispSafety.cs               （新增）AutoCAD「安全加载」只读探测：SECURELOAD /
+                                                TRUSTEDPATHS / 非 ASCII 路径 → 判定能否 (load)。
+                                                含纯函数 AllowedFor / PathMatches / SplitPaths，
+                                                便于单测；绝不写注册表
+    源码工程\CadConverter.cs             （改）着色打印改逐条内联 SendCommand（8 条 <200 字符）；
+                                                删除 dwg2pdf_shade0.lsp 落盘与 (load)；
+                                                标记目录改"逐候选探测可写"；
+                                                新增 BuildShadeCommands / ShadeWorkDir /
+                                                ProbeShadeFix（自测用）
+    源码工程\FrameExtractor.cs           （改）WriteExtractScript 先问 LispSafety，
+                                                不可信直接内联（不再先失败一轮）
+    源码工程\MergedPlotSession.cs        （改）BuildScript 增 inlineLisp 参数 + TryReadLsp；
+                                                新增 LspDir；生产路径恒 false（见下方"实测反证"）
+    源码工程\ConverterEngine.cs          （改）mergedSession 判定加 LispSafety 条件；
+                                                临时目录后输出 [LISP] 策略与判定日志
+    源码工程\ConverterEngine.Plot.cs     （改）mergedPlot 判定加同一条件（两处必须同口径）
+    源码工程\EnvironmentSelfCheck.cs     （改）自检报告新增「安全加载(SECURELOAD)」一行
+    源码工程\AppSettings.cs              （改）ConvertTimeoutSeconds 默认 30；SettingsRevision 5；
+                                                rev<5 迁移 15→30（用户手改值保留）
+    源码工程\PrintOptions.cs             （改）注释同步"默认 30 秒"
+    自测试工程\Program.cs                （改）新增 17 条断言（v4.19 r11 前缀），累计 226 条；
+                                                新增 --com-shade <dwg> 实机探针（STA 线程）；
+                                                超时默认断言 15→30
+    自测试工程\SelfTest.csproj           （改）加入 LispSafety.cs 链接
+
+  二、交付目录
+
+    DWG TO PDF_v4.19\DwgToPdf.exe        271,872 B / md5 6d590ac874775a62580b2f02cb1ce76f
+    DWG TO PDF_v4.19\plotdirect.lsp      未变（md5 cac872d5229d1e67a35c24ecb850dbe6），
+                                          必须与 exe 同目录
+
+  三、行为变化（用户可见）
+
+    · **不再需要把 SECURELOAD 设成 0**：程序自己不 (load) 外部 LISP，也不会再弹「安全加载」框。
+    · 日志多出 [LISP] 两行：SECURELOAD 现状 + 本次走 load 还是内联（现场排障用）。
+    · 单张转换超时默认由 15 秒改为 30 秒（设置里仍可改；0=不限制）。
+    · SettingsRevision 4 → 5：老配置里仍是 15 的自动升为 30；手动设过 20/40/0 的保持不变。
+
+  四、实测反证（写在这里，避免以后重走弯路）
+
+    · 合并会话（识别+选纸+出图同一会话）需要 (load) 3 个 lsp ≈45KB。把它内联进 .scr 后，
+      accoreconsole 会卡在未闭合表达式的续行等待（日志里 ((_> 提示），145 秒/张、
+      45,778B 只解析到约 4,900 字符。**结论：该会话不能内联**，只能"能 load 才用"。
+    · 识别脚本内联 32KB 正常（实测 3.1 秒 / 2 张），所以回落路径是"两段式 + 识别内联"。
+十六、v4.19 修订十二（2026-12-07）源码与交付目录增量
+
+  一、源码工程新增 / 改动
+
+    源码工程\AppSettings.cs              （改）新增 LispLoadMode（0 自动/1 加载文件/2 内联执行）、
+                                                三个常量与 LispLoadModeName()；不新增迁移档
+    源码工程\PrintOptions.cs             （改）新增 LispLoadMode（由设置注入）
+    源码工程\MainForm.cs                 （改）组装 PrintOptions 时传 settings.LispLoadMode
+    源码工程\ConverterEngine.cs          （改）RunCore 开头 LispSafety.SetMode(...)；
+                                                [LISP] 两行与"单会话出图已开启"移入诊断日志；
+                                                阶段1/阶段2 文案改结果型
+    源码工程\ConverterEngine.Plot.cs     （改）成功行改「已出图（x 秒）」；选纸提示去术语；
+                                                图框记录日志去"单会话"
+    源码工程\LispSafety.cs               （改）新增 Mode/SetMode；判定顺序 钩子→设置→自动；
+                                                Describe 改中性，细节移到 DescribeDetail
+    源码工程\EnvironmentSelfCheck.cs     （改）报告行改「脚本加载方式」；自检时按设置注入模式
+    源码工程\SettingsForm.cs             （改）出图样式页新增「脚本加载」三档（第 7 行）；
+                                                LoadToUI / OnOk 双向读写
+    源码工程\DetailLog.cs                （新增）诊断日志：运行日志\DwgToPdf_诊断_YYYYMMDD.txt，
+                                                只追加、不镜像界面；目录不可写回落临时目录
+    自测试工程\Program.cs                （改）新增 9 条断言（v4.19 r12），累计 235 条；
+                                                --dir 支持 DWGTOPDF_LISP_MODE 注入加载方式；
+                                                新增 --ui-shot <png> [0/1/2] 设置窗口截图探针
+    自测试工程\SelfTest.csproj           （改）加入 DetailLog.cs 链接；为 UI 探针加入
+                                                SettingsForm.cs / UiTheme.cs / UiWidgets.cs
+
+  二、交付目录
+
+    DWG TO PDF_v4.19\DwgToPdf.exe        273,920 B / md5 d0198c70936d8921a411646748ee181d
+    DWG TO PDF_v4.19\plotdirect.lsp      未变（md5 cac872d5229d1e67a35c24ecb850dbe6），
+                                          必须与 exe 同目录
+
+  三、行为变化（用户可见）
+
+    · 设置 → 出图样式 新增「脚本加载」：自动（默认）/ 加载文件 / 内联执行。
+      「自动」= 按 AutoCAD 安全设置判断，与升级前完全一致；另两档是强制覆盖。
+    · 选集日志不再出现"会话/冷启/并入"等实现术语；成功行只写「已出图（x.x 秒）」。
+    · 技术判定（加载方式、目录判定、会话形态）写入 运行日志\DwgToPdf_诊断_YYYYMMDD.txt，
+      只排障时看，不进用户日志。
+    · 自检报告里那一行由「安全加载(SECURELOAD)」改为「脚本加载方式」。
+
+  四、口径备忘
+
+    · 设置=加载文件 时，目录含中文仍会自动内联：AutoLISP (load) 对非 ASCII 路径本就不稳，
+      属物理约束而非策略选择；诊断日志会写明原因。
+    · 环境变量 DWGTOPDF_LISP_INLINE=1 / DWGTOPDF_LISP_LOAD=1 优先级高于设置，仅供排障覆盖。

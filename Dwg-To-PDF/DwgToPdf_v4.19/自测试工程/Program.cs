@@ -79,7 +79,31 @@ namespace DwgToPdf.SelfTest
             // v4.15：秒级单元断言（纯函数，不启动 AutoCAD）——日常改动先用它回归，再跑 E2E
             if (args.Length > 0 && args[0] == "--unit") { RunUnit(); return Assertion.ExitCode(); }
             if (args.Length > 0 && args[0] == "--fallback") { RunFallback(); return Assertion.ExitCode(); }
+            // v4.19 修订十：COM 自愈实机探针（含注册表现状 + 失败后自动修复全过程，输出可直接贴给同事）
+            if (args.Length > 0 && args[0] == "--com-repair") { RunComRepairProbe(); return Assertion.ExitCode(); }
+            // v4.19 修订十一：COM 通道「着色打印置0」内联验证（SECURELOAD=1 时不得卡在安全加载对话框）
+            // 必须在 STA 线程跑：OleMsgFilter 只在 STA + 消息泵下生效，否则 acad 忙时直接抛
+            // RPC_E_SERVERCALL_RETRYLATER（0x8001010A），会误判成"内联失败"。
+            if (args.Length > 1 && args[0] == "--com-shade")
+            {
+                var th = new System.Threading.Thread(new System.Threading.ThreadStart(delegate { RunComShadeProbe(args[1]); }));
+                th.SetApartmentState(System.Threading.ApartmentState.STA);
+                th.Start();
+                th.Join();
+                return Assertion.ExitCode();
+            }
             if (args.Length > 1 && args[0] == "--e2e-custom") { RunE2E(args[1]); return Assertion.ExitCode(); }
+            // v4.19 修订十二：设置窗口截图探针（确认新增的「脚本加载」第 7 行未被压扁/截断）
+            if (args.Length > 1 && args[0] == "--ui-shot")
+            {
+                int shotMode = 0;
+                if (args.Length > 2 && int.TryParse(args[2], out int sm) && sm >= 0 && sm <= 2) shotMode = sm;
+                var thUi = new System.Threading.Thread(new System.Threading.ThreadStart(delegate { RunUiShot(args[1], shotMode); }));
+                thUi.SetApartmentState(System.Threading.ApartmentState.STA);
+                thUi.Start();
+                thUi.Join();
+                return Assertion.ExitCode();
+            }
             if (args.Length > 2 && args[0] == "--dir") { RunDirE2E(args[1], args[2]); return Assertion.ExitCode(); }
             if (args.Length > 2 && args[0] == "--dirc") { RunDirE2E(args[1], args[2], company: true); return Assertion.ExitCode(); }
             if (args.Length > 2 && args[0] == "--dirf") { RunDirE2E(args[1], args[2], flat: true); return Assertion.ExitCode(); }
@@ -506,10 +530,28 @@ namespace DwgToPdf.SelfTest
                 opts.MaxDwgSizeBytes = maxMb * 1024 * 1024;
                 Console.WriteLine("大文件跳过阈值（环境变量注入）: " + maxMb + " MB");
             }
+            // v4.19 修订十二：环境变量 DWGTOPDF_LISP_MODE（0/1/2）注入"脚本加载方式"——
+            // 与设置窗口的该项等价（MainForm 也是注入 PrintOptions.LispLoadMode），供端到端验证设置真的生效
+            string lispModeEnv = System.Environment.GetEnvironmentVariable("DWGTOPDF_LISP_MODE");
+            if (!string.IsNullOrEmpty(lispModeEnv) && int.TryParse(lispModeEnv, out int lispMode)
+                && lispMode >= 0 && lispMode <= 2)
+            {
+                opts.LispLoadMode = lispMode;
+                Console.WriteLine("脚本加载方式（环境变量注入，等价设置项）: "
+                    + DwgToPdf.Batch.AppSettings.LispLoadModeName(lispMode));
+            }
+            // v4.19 修订十：环境变量 DWGTOPDF_TIGHT=1 → 贴边模式（M=0），强制走两段式 + COM 页面设置预处理，
+            // 用于回归「COM 自愈」所在的 PageSetupPreprocessor 通道（正常路径不得被自愈改动带坏）
+            bool tight = System.Environment.GetEnvironmentVariable("DWGTOPDF_TIGHT") == "1";
+            if (tight)
+            {
+                opts.EdgeMarginMm = 0.0;
+                Console.WriteLine("贴边模式（M=0）：走两段式 + COM 页面设置预处理");
+            }
             if (company)
-                engine.RunFiles(files, outDir, p, false, opts, new DwgToPdf.Batch.ConvertProfile { Mode = DwgToPdf.Batch.ConvertMode.Company });
+                engine.RunFiles(files, outDir, p, tight, opts, new DwgToPdf.Batch.ConvertProfile { Mode = DwgToPdf.Batch.ConvertMode.Company });
             else
-                engine.RunFiles(files, outDir, p, false, opts);
+                engine.RunFiles(files, outDir, p, tight, opts);
             sw.Stop();
             int newPdfs = 0;
             pdfFolder = FindPdfFolder(outDir); // v4.17 修订三：动态定位本轮 PDF 子文件夹
@@ -680,6 +722,108 @@ namespace DwgToPdf.SelfTest
             // 断言：取消被响应且引擎正常返回（PDF 数取决于取消时机，不固定断言）
             Assertion.True(engine.IsCancelled, "cancel responded (delay " + delayMs + "ms)");
             try { System.IO.Directory.Delete(tmp, true); } catch { }
+        }
+
+        /// <summary>v4.19 修订十：COM 自愈实机探针。</summary>
+        private static void RunComRepairProbe()
+        {
+            Console.WriteLine("[probe] 程序路径纯英文: " + DwgToPdf.Batch.ComRepair.HostPathIsAscii);
+            Console.WriteLine("[probe] 注册表现状:");
+            Console.WriteLine(DwgToPdf.Batch.ComRepair.Diagnose());
+            object app = null;
+            try
+            {
+                app = DwgToPdf.Batch.ComStarter.StartNewInstance();
+                Console.WriteLine("[probe] COM 创建成功（无需自愈）");
+            }
+            catch (Exception ex)
+            {
+                var fault = DwgToPdf.Batch.ComRepair.Classify(ex);
+                Console.WriteLine("[probe] COM 创建失败，分类 = " + DwgToPdf.Batch.ComRepair.Name(fault));
+                var ro = DwgToPdf.Batch.ComRepair.TryRepair(fault, delegate (string m) { Console.WriteLine("   " + m); });
+                Console.WriteLine("[probe] 自愈结论: " + ro.ShortReason);
+                Console.WriteLine("[probe] 自愈步骤:");
+                Console.WriteLine(ro.Detail);
+                if (ro.AttachedApp != null)
+                {
+                    app = ro.AttachedApp;
+                    Console.WriteLine("[probe] 使用自愈附加的实例");
+                }
+                else if (ro.Repaired)
+                {
+                    try
+                    {
+                        app = DwgToPdf.Batch.ComStarter.StartNewInstance();
+                        Console.WriteLine("[probe] 自愈后创建成功");
+                    }
+                    catch (Exception ex2)
+                    {
+                        Console.WriteLine("[probe] 自愈后仍失败: " + ex2.Message);
+                    }
+                }
+            }
+            if (app != null)
+            {
+                try
+                {
+                    var docs = new DwgToPdf.Batch.Late(app).Get("Documents");
+                    Console.WriteLine("[probe] Documents 数 = " + new DwgToPdf.Batch.Late(docs).Get("Count"));
+                }
+                catch (Exception ex) { Console.WriteLine("[probe] 读 Documents 失败: " + ex.Message); }
+                try { new DwgToPdf.Batch.Late(app).CallWithTimeout(15000, "Quit"); } catch { }
+            }
+            int killed = DwgToPdf.Batch.ComStarter.KillAllOwned();
+            Console.WriteLine("[probe] 收尾关闭自启实例: " + killed);
+        }
+
+        /// <summary>v4.19 修订十二：设置窗口截图探针 —— 验证界面（新增「脚本加载」三档那行）
+        /// 是否完整显示，并验证「设置值 → 界面回填」顺序（mode 0/1/2 应分别高亮对应档）。
+        /// 只读设置、不保存（不会改动 settings.json）。必须在 STA 线程调用（WinForms 要求）。</summary>
+        private static void RunUiShot(string outPath, int mode)
+        {
+            System.Windows.Forms.Application.EnableVisualStyles();
+            var f = new DwgToPdf.Batch.SettingsForm(new DwgToPdf.Batch.AppSettings
+            {
+                LispLoadMode = mode
+            });
+            f.Show();
+            for (int i = 0; i < 30; i++)
+            {
+                System.Windows.Forms.Application.DoEvents();
+                System.Threading.Thread.Sleep(50);
+            }
+            using (var bmp = new System.Drawing.Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(outPath, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            f.Close();
+            Console.WriteLine("[ui-shot] " + outPath + " " + new System.IO.FileInfo(outPath).Length + " B");
+        }
+
+        /// <summary>v4.19 修订十一：COM 通道验证 —— 只跑「Model 布局着色打印置 0」，不出图。
+        /// SECURELOAD=1 且目录不受信任时，旧实现会在这里卡 10 秒后失败（对话框挡住）；
+        /// 新实现走逐条内联 SendCommand，必须在几秒内读回 0。</summary>
+        private static void RunComShadeProbe(string dwg)
+        {
+            Console.WriteLine("[probe] LISP 安全加载策略: " + DwgToPdf.Batch.LispSafety.Describe());
+            Console.WriteLine("[probe] 标记目录: " + (DwgToPdf.Batch.CadConverter.ShadeWorkDir() ?? "(无)"));
+            var conv = new DwgToPdf.Batch.CadConverter();
+            try
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                Console.WriteLine("[probe] 图纸: " + dwg);
+                bool ok = conv.ProbeShadeFix(dwg, delegate (string m) { Console.WriteLine("   " + m); });
+                Console.WriteLine("[probe] 着色打印置0: " + (ok ? "成功" : "失败")
+                    + "，耗时 " + sw.Elapsed.TotalSeconds.ToString("0.0") + "s");
+                Assertion.True(ok, "COM 通道着色打印内联生效（不再 (load) 外部 LISP）");
+            }
+            finally
+            {
+                try { conv.Shutdown(); } catch { }
+            }
+            int killed = DwgToPdf.Batch.ComStarter.KillAllOwned();
+            Console.WriteLine("[probe] 收尾关闭自启实例: " + killed);
         }
 
         private static void RunFallback()
@@ -1081,11 +1225,12 @@ Assertion.True(patched != null && patched.Contains("effective_resolution_x=4800.
 string patched2 = DwgToPdf.Batch.RasterPlotterFactory.PatchQuality(fakePc3, 4800, 1200, out pqReason);
 Assertion.True(patched2 != null && patched2.Contains("effective_resolution_x=4800.0"), "vector never below raster in pc3");
 
-// v4.18 修订六：默认值调整（光栅关闭 / 矢量 1200 / 超时 15s / 块图框开 / 质量下限 5KB）
+// v4.18 修订六：默认值调整（光栅关闭 / 矢量 1200 / 块图框开 / 质量下限 5KB）
+// v4.19 修订十一（用户插播）：单张转换超时默认 15 → 30 秒
 Assertion.True(DwgToPdf.Batch.PrintQuality.RasterDpiDefault == DwgToPdf.Batch.PrintQuality.RasterDpiOff, "raster default off");
 Assertion.True(DwgToPdf.Batch.PrintQuality.VectorDpiDefault == 1200, "vector default 1200");
 var defSettings = DwgToPdf.Batch.AppSettings.Parse("{}");
-Assertion.True(defSettings.ConvertTimeoutSeconds == 15, "settings timeout default 15");
+Assertion.True(defSettings.ConvertTimeoutSeconds == 30, "settings timeout default 30");
 Assertion.True(defSettings.QualityMinFileSizeBytes == 5 * 1024, "settings min size default 5KB");
 Assertion.True(defSettings.RasterImageDpi == 0, "settings raster default off");
 Assertion.True(defSettings.VectorQualityDpi == 1200, "settings vector default 1200");
@@ -1104,8 +1249,8 @@ try
     var migrated = DwgToPdf.Batch.AppSettings.Load(legacyPath);
     Assertion.True(migrated.SettingsRevision == DwgToPdf.Batch.AppSettings.SettingsRevisionCurrent, "legacy settings revision bumped");
     Assertion.True(migrated.QualityMinFileSizeBytes == 5 * 1024 && migrated.RasterImageDpi == 0
-        && migrated.VectorQualityDpi == 1200 && migrated.ConvertTimeoutSeconds == 15 && migrated.BlockFrame,
-        "legacy settings migrated to new defaults");
+        && migrated.VectorQualityDpi == 1200 && migrated.ConvertTimeoutSeconds == 30 && migrated.BlockFrame,
+        "legacy settings migrated to new defaults (timeout 30s)");
     // v4.18 修订七：旧的自定义子文件夹模板（PDF-HH:mm:ss）必须被新默认覆盖
     Assertion.True(migrated.PdfFolderTemplate == DwgToPdf.Batch.AppSettings.PdfFolderTemplateDefault,
         "v4.18 修订七 legacy pdf folder template migrated", migrated.PdfFolderTemplate);
@@ -1114,9 +1259,9 @@ try
         "legacy migrate rewritten to disk");
     // 迁移只做一次：用户此后手动改的值不能被再次覆盖
     var userEdit = DwgToPdf.Batch.AppSettings.Load(legacyPath);
-    userEdit.ConvertTimeoutSeconds = 30;
+    userEdit.ConvertTimeoutSeconds = 45;
     userEdit.Save(legacyPath);
-    Assertion.True(DwgToPdf.Batch.AppSettings.Load(legacyPath).ConvertTimeoutSeconds == 30, "post-migration user value sticks");
+    Assertion.True(DwgToPdf.Batch.AppSettings.Load(legacyPath).ConvertTimeoutSeconds == 45, "post-migration user value sticks");
 }
 finally
 {
@@ -1146,6 +1291,112 @@ finally
 {
     try { System.IO.File.Delete(v2Path); } catch { }
 }
+
+// v4.19 修订十一（用户插播：超时默认 30s）：revision 4 的老配置按「旧默认值」识别，只升 15 → 30
+string[] r4Cases = { "15", "40", "0" };
+int[] r4Want = { 30, 40, 0 };
+string[] r4Why = { "rev4 old default 15 → 30", "rev4 keeps user 40", "rev4 keeps 0 (unlimited)" };
+for (int ci = 0; ci < r4Cases.Length; ci++)
+{
+    string p4 = System.IO.Path.Combine(System.IO.Path.GetTempPath(),
+        "dwg2pdf_r5_" + ci + "_" + System.Guid.NewGuid().ToString("N") + ".json");
+    System.IO.File.WriteAllText(p4, "{\"SettingsRevision\":4,\"ConvertTimeoutSeconds\":" + r4Cases[ci] + "}");
+    try
+    {
+        var r4 = DwgToPdf.Batch.AppSettings.Load(p4);
+        Assertion.True(r4.ConvertTimeoutSeconds == r4Want[ci]
+            && r4.SettingsRevision == DwgToPdf.Batch.AppSettings.SettingsRevisionCurrent,
+            "v4.19 r11 " + r4Why[ci], "got " + r4.ConvertTimeoutSeconds);
+    }
+    finally { try { System.IO.File.Delete(p4); } catch { } }
+}
+
+// ---------- v4.19 修订十一：AutoCAD 安全加载(SECURELOAD) 只读判定 + 内联 LISP ----------
+// 背景：同事机 SECURELOAD=1，C:\Temp\dwgtopdf_com 不在受信任列表 → (load) 弹窗卡死 acad 主线程；
+// 现改为「判定不可信就内联」，这三组断言锁住判定口径与内联产物。
+var tp = DwgToPdf.Batch.LispSafety.SplitPaths("C:\\A; \"D:\\带空格 目录\" ;;%TEMP%");
+Assertion.True(tp.Count == 3 && tp[1] == "D:\\带空格 目录", "v4.19 r11 TRUSTEDPATHS 分号解析/去引号", string.Join("|", tp));
+Assertion.True(DwgToPdf.Batch.LispSafety.IsAsciiPath("C:\\Temp\\dwgtopdf_com"), "v4.19 r11 纯 ASCII 路径判定");
+Assertion.True(!DwgToPdf.Batch.LispSafety.IsAsciiPath("C:\\临时\\dwgtopdf"), "v4.19 r11 含中文路径判为非 ASCII");
+
+var emptyTrusted = new List<string>();
+Assertion.True(DwgToPdf.Batch.LispSafety.AllowedFor(0, emptyTrusted, "C:\\Temp\\x"),
+    "v4.19 r11 SECURELOAD=0 任何目录可 load");
+Assertion.True(!DwgToPdf.Batch.LispSafety.AllowedFor(1, emptyTrusted, "C:\\Temp\\x"),
+    "v4.19 r11 SECURELOAD=1 无信任路径 → 拒绝 load");
+var trustedTemp = new List<string> { "C:\\Temp" };
+Assertion.True(DwgToPdf.Batch.LispSafety.AllowedFor(1, trustedTemp, "C:\\Temp\\dwgtopdf_com"),
+    "v4.19 r11 子目录命中 TRUSTEDPATHS");
+Assertion.True(!DwgToPdf.Batch.LispSafety.AllowedFor(1, trustedTemp, "C:\\TempX\\dwgtopdf_com"),
+    "v4.19 r11 同前缀但非子目录不得误判");
+Assertion.True(DwgToPdf.Batch.LispSafety.AllowedFor(1, new List<string> { "c:\\temp\\" }, "C:\\TEMP\\a"),
+    "v4.19 r11 信任路径比较大小写不敏感/容忍末尾斜杠");
+Assertion.True(!DwgToPdf.Batch.LispSafety.AllowedFor(1, new List<string> { ".\\" }, "C:\\Temp\\a"),
+    "v4.19 r11 相对信任路径（.\\) 不匹配绝对目录");
+Assertion.True(DwgToPdf.Batch.LispSafety.AllowedFor(1, new List<string> { "%TEMP%" }, System.IO.Path.GetTempPath()),
+    "v4.19 r11 TRUSTEDPATHS 支持 %TEMP% 环境变量展开");
+
+// COM 通道：内联命令序列（不再 (load)）
+var shadeCmds = DwgToPdf.Batch.CadConverter.BuildShadeCommands("C:/Temp/dwgtopdf_com/shade_marker.txt");
+bool allShort = true, anyLoad = false, hasEntmod = false, hasMarker = false;
+foreach (var c in shadeCmds)
+{
+    if (c.Length > 200) allShort = false;
+    if (c.IndexOf("(load", StringComparison.OrdinalIgnoreCase) >= 0) anyLoad = true;
+    if (c.IndexOf("(entmod", StringComparison.OrdinalIgnoreCase) >= 0) hasEntmod = true;
+    if (c.IndexOf("write-line", StringComparison.OrdinalIgnoreCase) >= 0) hasMarker = true;
+}
+Assertion.True(shadeCmds.Length >= 6 && allShort, "v4.19 r11 着色打印内联命令每条 <200 字符（SendCommand 长行截断）",
+    string.Join(",", Array.ConvertAll(shadeCmds, x => x.Length)));
+Assertion.True(!anyLoad && hasEntmod && hasMarker, "v4.19 r11 着色打印走内联（无 load，含 entmod/标记写回）");
+
+// 合并出图：内联模式下脚本不得出现 (load
+string inlineScr = DwgToPdf.Batch.MergedPlotSession.BuildScript(
+    "C:/Temp/x.out", "DWG To PDF.pc3", "monochrome.ctb", 0.0, "0", "0", false, false, true);
+string loadScr = DwgToPdf.Batch.MergedPlotSession.BuildScript(
+    "C:/Temp/x.out", "DWG To PDF.pc3", "monochrome.ctb", 0.0, "0", "0", false, false, false);
+Assertion.True(inlineScr.IndexOf("(load", StringComparison.OrdinalIgnoreCase) < 0
+    && inlineScr.IndexOf("(defun", StringComparison.OrdinalIgnoreCase) >= 0,
+    "v4.19 r11 合并出图内联构造：无 (load、含 (defun（仅构造能力，生产不用：SECURELOAD=1 时回落两段式）",
+    "len=" + inlineScr.Length);
+Assertion.True(loadScr.IndexOf("(load", StringComparison.OrdinalIgnoreCase) >= 0
+    && inlineScr.IndexOf("(pd-try", StringComparison.OrdinalIgnoreCase) >= 0,
+    "v4.19 r11 合并出图 load 模式：仍含 (load，两种模式都留 pd-try");
+
+// 诊断钩子：强制内联（排障/验证用，生产不设即无影响）
+DwgToPdf.Batch.LispSafety.ResetCache();
+Environment.SetEnvironmentVariable("DWGTOPDF_LISP_INLINE", "1");
+Assertion.True(!DwgToPdf.Batch.LispSafety.CanLoadFrom("C:\\Temp\\dwgtopdf_com"),
+    "v4.19 r11 诊断钩子 DWGTOPDF_LISP_INLINE=1 强制内联");
+Environment.SetEnvironmentVariable("DWGTOPDF_LISP_INLINE", null);
+DwgToPdf.Batch.LispSafety.ResetCache();
+Assertion.True(DwgToPdf.Batch.LispSafety.Describe().Length > 0,
+    "v4.19 r11 SECURELOAD 策略摘要可输出（自检/日志用）");
+
+// v4.19 r12：加载方式进设置（自动/加载文件/内联执行）——原只能按系统安全设置自动判断
+var defLisp = DwgToPdf.Batch.AppSettings.Parse("{}");
+Assertion.True(defLisp.LispLoadMode == DwgToPdf.Batch.AppSettings.LispLoadAuto,
+    "v4.19 r12 加载方式默认「自动」（旧配置无该字段，行为与升级前一致）");
+Assertion.True(new DwgToPdf.Batch.PrintOptions().LispLoadMode == DwgToPdf.Batch.AppSettings.LispLoadAuto,
+    "v4.19 r12 PrintOptions 默认自动（未注入时不受设置影响）");
+Assertion.True(DwgToPdf.Batch.AppSettings.LispLoadModeName(0) == "自动"
+    && DwgToPdf.Batch.AppSettings.LispLoadModeName(1) == "加载文件"
+    && DwgToPdf.Batch.AppSettings.LispLoadModeName(2) == "内联执行",
+    "v4.19 r12 加载方式中文名 自动/加载文件/内联执行");
+DwgToPdf.Batch.LispSafety.ResetCache();
+DwgToPdf.Batch.LispSafety.SetMode(2);
+Assertion.True(!DwgToPdf.Batch.LispSafety.CanLoadFrom("C:\\Temp\\dwgtopdf_com"),
+    "v4.19 r12 设置=内联执行 → 一律不加载文件");
+DwgToPdf.Batch.LispSafety.SetMode(1);
+Assertion.True(DwgToPdf.Batch.LispSafety.CanLoadFrom("C:\\Temp\\dwgtopdf_com"),
+    "v4.19 r12 设置=加载文件 → ASCII 目录强制加载");
+Assertion.True(!DwgToPdf.Batch.LispSafety.CanLoadFrom("C:\\临时\\dwgtopdf"),
+    "v4.19 r12 设置=加载文件，但中文目录仍内联（(load) 物理约束，非策略选择）");
+Assertion.True(DwgToPdf.Batch.LispSafety.Mode == 1, "v4.19 r12 当前加载方式可读取");
+DwgToPdf.Batch.LispSafety.SetMode(9);
+Assertion.True(DwgToPdf.Batch.LispSafety.Mode == 0, "v4.19 r12 越界值按「自动」兜底");
+DwgToPdf.Batch.LispSafety.ResetCache();
+Assertion.True(DwgToPdf.Batch.LispSafety.Mode == 0, "v4.19 r12 ResetCache 归零模式，防用例串扰");
         }
 
         /// <summary>v4.19：质检三档（关/低/高）、设置迁移到 rev4、全局图框缓存（%APPDATA% + 5000 条上限）、单会话脚本。</summary>
@@ -1205,7 +1456,8 @@ System.IO.File.WriteAllText(v3Path,
 try
 {
     var v3 = DwgToPdf.Batch.AppSettings.Load(v3Path);
-    Assertion.True(v3.SettingsRevision == 4, "v4.19 rev3 revision bumped to 4", v3.SettingsRevision.ToString());
+    Assertion.True(v3.SettingsRevision == DwgToPdf.Batch.AppSettings.SettingsRevisionCurrent,
+        "v4.19 rev3 revision bumped to current", v3.SettingsRevision.ToString());
     Assertion.True(v3.QualityCheckLevel == DwgToPdf.Batch.AppSettings.QualityLevelOff, "v4.19 rev3 quality level migrated to off");
     Assertion.True(v3.QualityMinFileSizeBytes == 8192 && v3.LastOutputDir == "D:/keep3", "v4.19 rev3 keeps user values");
 
@@ -1299,6 +1551,61 @@ Assertion.True(tiny.Slots == 2 && tiny.Acquire(9, delegate { return false; }), "
 tiny.Release(9);
 Assertion.True(tiny.Used == 0, "v4.19r 截断权重按截断值归还");
 Assertion.True(DwgToPdf.Batch.ComStarter.OwnedPidWindowMs == 30000, "v4.19r COM 归属捕获窗口 30s（硬超时不再静默失效）");
+
+// ---- v4.19 修订十：COM 自愈与熔断（同事现场：80040154/80080005 与 RPC 服务器不可用）----
+Assertion.True(DwgToPdf.Batch.ComRepair.FromHResult(unchecked((int)0x80040154u)) == DwgToPdf.Batch.ComFault.ClassNotRegistered,
+    "v4.19q 80040154 → 类未注册");
+Assertion.True(DwgToPdf.Batch.ComRepair.FromHResult(unchecked((int)0x80080005u)) == DwgToPdf.Batch.ComFault.ServerExecFailure,
+    "v4.19q 80080005 → 服务端启动失败");
+Assertion.True(DwgToPdf.Batch.ComRepair.FromHResult(unchecked((int)0x800706BAu)) == DwgToPdf.Batch.ComFault.RpcUnavailable,
+    "v4.19q 800706BA → RPC 服务器不可用");
+Assertion.True(DwgToPdf.Batch.ComRepair.FromHResult(unchecked((int)0x800706BEu)) == DwgToPdf.Batch.ComFault.RpcUnavailable,
+    "v4.19q 800706BE → RPC 调用失败");
+Assertion.True(DwgToPdf.Batch.ComRepair.FromHResult(unchecked((int)0x80004005u)) == DwgToPdf.Batch.ComFault.Other,
+    "v4.19q 普通 COM 失败不误判为通道故障");
+Assertion.True(DwgToPdf.Batch.ComRepair.ClassifyText("创建实例失败（异常来自 HRESULT:0x80040154 (REGDB_E_CLASSNOTREG)）")
+    == DwgToPdf.Batch.ComFault.ClassNotRegistered, "v4.19q 文案里的 0x80040154 能认出来");
+Assertion.True(DwgToPdf.Batch.ComRepair.ClassifyText("原因是出现以下错误: 80080005") == DwgToPdf.Batch.ComFault.ServerExecFailure,
+    "v4.19q 无 0x 前缀的 80080005 也能认出来");
+Assertion.True(DwgToPdf.Batch.ComRepair.ClassifyText("RPC 服务器不可用。 (异常来自 HRESULT:0x800706BA)")
+    == DwgToPdf.Batch.ComFault.RpcUnavailable, "v4.19q RPC 服务器不可用 → RpcUnavailable");
+Assertion.True(DwgToPdf.Batch.ComRepair.ClassifyText("RPC server is unavailable.") == DwgToPdf.Batch.ComFault.RpcUnavailable,
+    "v4.19q 英文文案兜底");
+Assertion.True(DwgToPdf.Batch.ComRepair.ClassifyText("图纸未生成 PDF") == DwgToPdf.Batch.ComFault.Other,
+    "v4.19q 普通出图失败不误判（不得熔断 COM）");
+Assertion.True(DwgToPdf.Batch.ComRepair.IsRegistrationFault(DwgToPdf.Batch.ComFault.ClassNotRegistered)
+    && DwgToPdf.Batch.ComRepair.IsRegistrationFault(DwgToPdf.Batch.ComFault.ServerExecFailure)
+    && !DwgToPdf.Batch.ComRepair.IsRegistrationFault(DwgToPdf.Batch.ComFault.RpcUnavailable),
+    "v4.19q 只有注册类故障才走 /regserver");
+Assertion.True(DwgToPdf.Batch.ComRepair.Name(DwgToPdf.Batch.ComFault.RpcUnavailable).Contains("RPC"),
+    "v4.19q 故障名可读（日志/界面直接展示）");
+Assertion.True(DwgToPdf.Batch.ComRepair.ExeFromCommand("\"C:\\Program Files\\Autodesk\\AutoCAD 2024\\acad.exe\" /regserver")
+    == "C:\\Program Files\\Autodesk\\AutoCAD 2024\\acad.exe", "v4.19q 带引号的 LocalServer32 能取出 exe");
+Assertion.True(DwgToPdf.Batch.ComRepair.ExeFromCommand("C:\\ACAD\\acad.exe /nologo") == "C:\\ACAD\\acad.exe",
+    "v4.19q 不带引号的 LocalServer32 也能取出 exe");
+Assertion.True(DwgToPdf.Batch.ComRepair.RepairsPerRun == 1 && DwgToPdf.Batch.ComRepair.RepairBudgetMs == 60000,
+    "v4.19q 自愈每批 1 次、预算 60s（防逐张白等）");
+Assertion.True(DwgToPdf.Batch.ComRepair.AttachWaitMs == 40000, "v4.19q 启动后等 ROT 的上限 40s（覆盖冷启）");
+Assertion.True(DwgToPdf.Batch.ComRepair.BudgetAvailable, "v4.19q 新一批自愈预算是可用的");
+var candidates = DwgToPdf.Batch.ComStarter.Candidates;
+bool has2024 = false;
+foreach (string pid in candidates) if (pid == "AutoCAD.Application.24.3") has2024 = true;
+Assertion.True(has2024 && candidates[candidates.Count - 1] == "AutoCAD.Application",
+    "v4.19q 候选 ProgID 含 2024(24.3)，通用 ProgID 仍是最后兜底");
+Assertion.True(DwgToPdf.Batch.ComRepair.Diagnose().Contains("acad.exe:"),
+    "v4.19q 诊断文本自包含（可直接贴给同事排查）");
+var circuit = new DwgToPdf.Batch.ComCircuit();
+Assertion.True(!circuit.Disabled && circuit.ConsecutiveFailures == 0, "v4.19q 熔断器初始可用");
+Assertion.True(!circuit.RecordFailure() && !circuit.Disabled, "v4.19q 第 1 次失败不熔断（可能只是偶发）");
+Assertion.True(circuit.RecordFailure() && circuit.Disabled, "v4.19q 连续 2 次失败 → 本批停用 COM");
+Assertion.True(DwgToPdf.Batch.ComCircuit.ShouldDisable(1) == false && DwgToPdf.Batch.ComCircuit.ShouldDisable(2),
+    "v4.19q 熔断阈值 = 2");
+circuit.RecordFailure();
+Assertion.True(circuit.ConsecutiveFailures == 3, "v4.19q 熔断后计数仍累计（日志可看出严重程度）");
+circuit.RecordSuccess();
+Assertion.True(circuit.ConsecutiveFailures == 0, "v4.19q 成功一次即清零（健康环境不受影响）");
+circuit.Reset();
+Assertion.True(!circuit.Disabled && circuit.ConsecutiveFailures == 0, "v4.19q 新一批重置熔断");
         }
 
         private static void TestFrameTemplateLibrary()

@@ -61,6 +61,9 @@ internal static class EnvironmentSelfCheck
         var sb = new StringBuilder();
         var warnings = new List<string>();
 
+        // v4.19 修订十二：报告里的"脚本加载方式"要反映用户设置（转换开始时引擎会再注入一次，互不影响）
+        try { LispSafety.SetMode(AppSettings.Load().LispLoadMode); } catch { }
+
         string accore = SafeFindAccore();
         string acad = SafeLocateAcad();
         string progId = SafeFindProgId();
@@ -70,6 +73,9 @@ internal static class EnvironmentSelfCheck
         sb.AppendLine("AutoCAD Core Console: " + (string.IsNullOrEmpty(accore) ? "未找到（批量出图将回退 COM）" : accore));
         sb.AppendLine("acad.exe: " + (string.IsNullOrEmpty(acad) ? "未找到" : acad));
         sb.AppendLine("COM ProgID: " + (comRegistered ? progId : "未注册"));
+        // v4.19 修订十二：报告用中性表述（"脚本加载方式"），不再出现 SECURELOAD 等术语；
+        // 判定细节写诊断日志（DetailLog），需要时再查。
+        sb.AppendLine("脚本加载方式: " + LispSafety.Describe());
 
         List<string> missing = MissingCompanionFiles();
         sb.AppendLine("必备文件: " + (missing.Count == 0 ? "齐全" : "缺少 " + string.Join("、", missing)));
@@ -110,57 +116,43 @@ internal static class EnvironmentSelfCheck
             return Fail(sb, warnings, acad, false, sw);
         }
 
-        // 仅在 COM 未注册且找到 acad.exe 时做定向修复，避免"已注册但许可证/忙"场景白等 30 秒。
+        // v4.19 修订十：改为「先验证、失败再自愈、再验证」。
+        // 旧逻辑只在「COM 完全未注册」时跑 /regserver，而同事现场是「ProgID 在、CLSID 缺失(80040154)
+        // 或类工厂起不来(80080005)」——按旧判据一次都不修。现在任何真实启动失败都进自愈流程：
+        // /regserver → 若注册表仍不完整则启动一次 AutoCAD 并 ROT 附加；自愈动作与运行时共用 ComRepair。
         bool repairAttempted = false;
-        if (!comRegistered && !string.IsNullOrEmpty(acad))
-        {
-            repairAttempted = true;
-            sb.AppendLine("COM 未注册，尝试: \"" + acad + "\" /regserver");
-            bool repairOk = TryRunRegserver(acad, sb);
-            progId = SafeFindProgId();
-            comRegistered = !string.IsNullOrEmpty(progId);
-            sb.AppendLine("修复后 COM ProgID: " + (comRegistered ? progId : "仍未注册"));
-            if (!repairOk || !comRegistered)
-                warnings.Add("COM 注册修复未成功（可尝试以管理员身份运行 acad.exe /regserver）。");
-        }
-
-        // 保留真实 COM 启动验证：这是首次检查的核心，无法用注册表检查替代。
-        // 但 COM 调用可能因 AutoCAD 忙/许可证/中文路径而长时间阻塞，必须加硬超时，
-        // 否则首次启动会一直卡在自检对话框。
         bool liveOk = false;
         string comWhy = "";
-        var liveSw = Stopwatch.StartNew();
-        var acadBefore = ComStarter.AcadProcessIds();
-        var comTask = System.Threading.Tasks.Task.Run(delegate
+        double liveSeconds = 0;
+        VerifyComLive(sb, out liveOk, out comWhy, out liveSeconds);
+
+        if (!liveOk)
         {
-            string why;
-            bool ok = ComStarter.TryConnectAndQuit(out why);
-            comWhy = why;
-            return ok;
-        });
-        try
-        {
-            if (!comTask.Wait(TimeSpan.FromSeconds(60)))
+            ComFault fault = ComRepair.ClassifyText(comWhy);
+            sb.AppendLine("故障分类: " + ComRepair.Name(fault));
+            repairAttempted = true;
+            RepairOutcome ro = ComRepair.TryRepair(fault, msg => sb.AppendLine(msg));
+            sb.AppendLine("自动修复: " + ro.ShortReason);
+            if (ro.Repaired && ro.AttachedApp != null)
             {
-                comWhy = "COM 验证超时（60 秒），已终止本次检查启动的 AutoCAD 进程";
-                KillNewAcadProcesses(acadBefore);
-                liveOk = false;
+                // 附加成功本身就是"COM 可用"的铁证；这个实例是本工具为自愈起的，验完就关掉
+                liveOk = true;
+                sb.AppendLine("真实 COM 验证: 通过（自愈启动并附加成功）");
+                try { new Late(ro.AttachedApp).CallWithTimeout(15000, "Quit"); } catch { }
+                try { ComStarter.KillOwnedPids(ro.OwnedPids); } catch { }
+            }
+            else if (ro.Repaired)
+            {
+                sb.AppendLine("自动修复后重新验证 COM…");
+                VerifyComLive(sb, out liveOk, out comWhy, out liveSeconds);
             }
             else
             {
-                liveOk = comTask.Result;
+                sb.AppendLine("自动修复未成功，跳过二次验证");
             }
+            if (!liveOk)
+                warnings.Add("已自动尝试修复（" + ro.ShortReason + "），COM 仍不可用。");
         }
-        catch (Exception ex)
-        {
-            comWhy = (ex.InnerException != null ? ex.InnerException.Message : ex.Message);
-            liveOk = false;
-        }
-        liveSw.Stop();
-        sb.AppendLine("真实 COM 验证: " + (liveOk ? "通过" : "失败")
-            + "（" + liveSw.Elapsed.TotalSeconds.ToString("0.0") + " 秒）");
-        if (!liveOk && !string.IsNullOrEmpty(comWhy))
-            sb.AppendLine("COM 失败详情: " + comWhy);
 
         if (!liveOk)
         {
@@ -266,33 +258,51 @@ internal static class EnvironmentSelfCheck
         catch { }
     }
 
-    private static bool TryRunRegserver(string acad, StringBuilder log)
+    /// <summary>v4.19 修订十：真实 COM 启动验证（可重复调用 —— 自愈前后各一次）。
+    /// COM 调用可能因 AutoCAD 忙/许可证/中文路径长时间阻塞，必须硬超时，否则首次启动会卡在自检里。</summary>
+    private static void VerifyComLive(StringBuilder sb, out bool ok, out string why, out double seconds)
     {
+        bool liveOk = false;
+        string comWhy = "";
+        var liveSw = Stopwatch.StartNew();
+        var acadBefore = ComStarter.AcadProcessIds();
+        var comTask = System.Threading.Tasks.Task.Run(delegate
+        {
+            string w;
+            bool r = ComStarter.TryConnectAndQuit(out w);
+            comWhy = w;
+            return r;
+        });
         try
         {
-            var psi = new ProcessStartInfo(acad, "/regserver")
+            if (!comTask.Wait(TimeSpan.FromSeconds(60)))
             {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            using (var p = Process.Start(psi))
+                comWhy = "COM 验证超时（60 秒），已终止本次检查启动的 AutoCAD 进程";
+                KillNewAcadProcesses(acadBefore);
+                liveOk = false;
+            }
+            else
             {
-                if (!p.WaitForExit(30000))
-                {
-                    try { p.Kill(); } catch { }
-                    log.AppendLine("acad /regserver 超时（30 秒），已终止进程");
-                    return false;
-                }
-                log.AppendLine("acad /regserver 退出码: " + p.ExitCode);
-                return p.ExitCode == 0;
+                liveOk = comTask.Result;
             }
         }
         catch (Exception ex)
         {
-            log.AppendLine("acad /regserver 失败: " + ex.Message);
-            return false;
+            comWhy = (ex.InnerException != null ? ex.InnerException.Message : ex.Message);
+            liveOk = false;
         }
+        liveSw.Stop();
+        seconds = liveSw.Elapsed.TotalSeconds;
+        sb.AppendLine("真实 COM 验证: " + (liveOk ? "通过" : "失败")
+            + "（" + seconds.ToString("0.0") + " 秒）");
+        if (!liveOk && !string.IsNullOrEmpty(comWhy))
+            sb.AppendLine("COM 失败详情: " + comWhy);
+        ok = liveOk;
+        why = comWhy;
     }
+
+    // v4.19 修订十：/regserver 已统一收敛到 ComRepair.RunRegServer（运行时与自检共用同一套自愈动作），
+    // 原来的 TryRunRegserver 删除 —— 否则两处行为会漂移（一处 30s 硬编码、一处按预算）。
 
     private static void WriteMarker(string fingerprint)
     {
@@ -335,7 +345,7 @@ internal static class EnvironmentSelfCheck
         sb.AppendLine(" 4) 重新打开本工具即可自动再次自检；");
         sb.AppendLine(" 5) 若需强制重检，删除本目录的 自检已通过.txt 或设置 DWGTOPDF_FORCE_SELFCHECK=1。");
         if (repairAttempted) sb.AppendLine();
-        if (repairAttempted) sb.AppendLine("（本次已自动尝试过 /regserver，仍未恢复连接。）");
+        if (repairAttempted) sb.AppendLine("（本次已自动尝试修复：acad.exe /regserver，以及启动一次 AutoCAD 并用 ROT 附加；仍未恢复连接。）");
         try { File.WriteAllText(ReportPath, sb.ToString(), new UTF8Encoding(false)); } catch { }
     }
 

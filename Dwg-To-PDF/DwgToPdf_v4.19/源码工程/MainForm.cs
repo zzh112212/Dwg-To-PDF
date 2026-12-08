@@ -1166,6 +1166,8 @@ internal sealed partial class MainForm : Form
 			RasterImageDpi = settings.RasterImageDpi,
 			// v4.18 修订三：矢量质量(E)（对应 AutoCAD PDF 选项 → 质量 → 矢量质量）
 			VectorQualityDpi = settings.VectorQualityDpi,
+			// v4.19 修订十二：脚本加载方式（设置项：自动/加载文件/内联执行）
+			LispLoadMode = settings.LispLoadMode,
 			// v4.8：大文件阈值（0=不限制；v4.12 起=超过则退回待转换）
 			MaxDwgSizeBytes = settings.MaxDwgSizeBytes,
 			// v4.12：单张转换超时秒数（0=不限制；超时中止该张并退回待处理）

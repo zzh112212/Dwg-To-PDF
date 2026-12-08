@@ -666,3 +666,164 @@
 
 【文档】说明.txt 第二十节、运行说明.txt 第二十二节、设置窗口文案对照表（删 3 行）、
   目录结构说明（指纹与字段列举）。
+----------------------------------------------------------------
+十九、v4.19 修订十（2026-12-07）— 出错先自愈：COM 启动失败自动修复 + 单张变慢熔断
+----------------------------------------------------------------
+【背景】两位同事现场，是同一类根因的两个面：
+  · 同事 A：出图 1/1 失败「AutoCAD 启动失败：以上尝试的版本均无法创建实例」。
+    截图诊断显示只装 AutoCAD 2024(R24.3)：ProgID AutoCAD.Application.24.3 在，但
+    CLSID {AA46B8A8-9825-40FD-8493-08A3C4D5CEB5} 未注册（80040154 REGDB_E_CLASSNOTREG）；
+    通用 ProgID AutoCAD.Application 的 CLSID {8B4929F8-...} 创建实例 80080005
+    (CO_E_SERVER_EXEC_FAILURE) —— COM 通道整条不可用。
+  · 同事 B：「RPC 服务器不可用」+「生成 PDF 时间异常（单张明显变慢）」。
+【旧行为为什么救不了】
+  · EnvironmentSelfCheck 只在「首次自检 + COM 完全未注册」时跑一次 acad.exe /regserver；
+    「ProgID 在、类起不来」按设计不修；自检本身靠 自检已通过.txt 指纹缓存，环境后来坏掉不会重检。
+  · 运行时创建实例失败 → 该图直接判失败，只给文字建议；且每张图都要重走一次 COM（创建 +
+    30s 自启进程捕获窗口 + accore 重试），单张白等 30~60 秒 —— 这就是同事 B 的「时间异常」。
+  · 实例失联后引用不丢弃，后续图纸继续在死实例上失败，抛 0x800706BA「RPC 服务器不可用」。
+【改动】
+  · ComRepair.cs（新增）：故障分类（80040154 / 80080005 / 800706BA / 800706BE / 80010108 等 →
+    类未注册 / 服务端起不来 / 实例失联）+ 注册表诊断 + 分步自愈 + 每批预算 + ComCircuit 熔断器。
+  · ComStarter.cs：公开 Candidates；StartNewInstance 把真异常保留为 InnerException（自愈须按
+    HRESULT 分类，中文系统文案是本地化的、不可靠）；新增 KillNewAcadSince；新增诊断钩子
+    DWGTOPDF_COM_FORCE_FAULT=1|2（默认关闭，仅用于在健康机器上验证自愈链路）。
+  · ConverterEngine.cs：新增 _comCircuit；每批 Reset 熔断状态与自愈预算。
+  · ConverterEngine.Plot.cs：FallbackComPersistent 入口加熔断闸门；创建失败走 EnsureCadConverter
+    （先自愈再重试）；实例失联（RPC / 注册类）→ DiscardConverter 丢弃重建、同图重试一次；
+    超时分支与 30s 捕获窗口行为未变；fallbackConv 判空防 NRE。整批 COM 模式 WorkerLoop 同样接自愈。
+  · CadConverter.cs：AttachOwned(app, ownedPids) —— 自愈启动的实例仍登记归属，可硬停、可收尾关闭。
+  · PageSetupPreprocessor.cs：贴边/副本预处理通道改走 ComRepair.StartWithRepair。
+  · EnvironmentSelfCheck.cs：改为「先验证 → 失败再自愈 → 再验证」；删除与运行时重复的
+    TryRunRegserver（两处行为不许漂移）；失败报告写明本次已自动尝试过哪些修复。
+  · 自测试工程：SelfTest.csproj 加入 ComRepair.cs；Program.cs 新增 26 条断言（v4.19q 前缀），
+    累计 207 条；新增 --com-repair 实机自愈探针与 DWGTOPDF_TIGHT=1 贴边回归钩子。
+【自愈动作与边界】
+  · 80040154（类未注册）：先 acad.exe /regserver（当前用户权限写 HKCU\Software\Classes，不弹 UAC；
+    上限 20 秒，超时也继续）→ 再真实创建探测。
+  · 80080005（服务端起不来）：跳过 /regserver（本机实测 acad /regserver 不退出、白等 30 秒），
+    直接启动一次 acad.exe 并用 ROT 附加（绕过类工厂，是这类场景唯一稳的通道）。
+  · 800706BA 等失联：丢弃实例重建，同图重试一次；仍失败则计入熔断。
+  · 判定「修好了」的唯一依据是**真实创建成功**，不是注册表看着齐全（本机实测踩过：/regserver
+    超时被杀、注册表本就齐全，曾被误判为修复成功）。
+  · 每批最多自愈 1 次、总预算 60 秒；启动后等 ROT 上限 40 秒；只操作本工具新起的 acad 进程，
+    用户自己的 AutoCAD 绝不结束/关闭（沿用 PRJ-008）。
+【熔断】连续 2 次「通道类」失败（创建失败 / 实例失联）→ 本批剩余图纸停用 COM 兜底，只走
+  accoreconsole，日志只写一次原因；成功一次即清零（健康环境不受影响）；超时不计数，避免大图/
+  高清被误熔断；下一批自动重置。这是「单张明显变慢」的正面解决：一次代价换整批正常。
+【验证】主工程 / SelfTest 编译 0 警告 0 错误；207 条断言全 PASS、0 FAIL。
+  · 健康路径回归：PISCES 12 张 18.5 秒、0 失败；2 张基线 9.1 秒（与改动前一致）。
+  · 中文目录 / 中文文件名：6.2 秒/张、0 失败（推翻「中文路径导致慢/失败」的猜测；GEN-WIN-024
+    属当时测试环境所致，不是中文路径本身）。
+  · 贴边 + COM 预处理（DWGTOPDF_TIGHT=1）：1/1 成功、36.8 秒（COM 冷启占大头），无残留 acad 进程。
+  · 自愈链路故障注入：=1 → 创建探测 8.9 秒成功、交出实例、收尾 kill 1 个；=2 → 启动 acad
+    PID 33288 → ROT 附加成功 → Documents=1 → Quit → 收尾 kill 1 个；两档均无残留进程。
+【交付】exe 266,752 B / md5 1565d68994bb79a124117675eb90afc0（与 源码工程\bin\Release\net48 一致）；
+  plotdirect.lsp 未变（md5 cac872d5229d1e67a35c24ecb850dbe6），必须与 exe 同目录分发。
+【文档】说明.txt 第二十一节、运行说明.txt 第二十三节、目录结构说明（新增 ComRepair.cs 与指纹）。
+----------------------------------------------------------------
+二十、v4.19 修订十一（2026-12-07）— 不再需要把 SECURELOAD 设成 0：LISP 全部去 load 化
+----------------------------------------------------------------
+【背景】同事反馈两条，实为同一根因：
+  · 程序把 LISP 复制到 C:\Temp\dwgtopdf_com 再 (load) 加载，该目录不在 AutoCAD「受信任路径」
+    列表里，每次都被「安全加载」对话框挡住；
+  · 只有把 SECURELOAD 设成 0 才能在同事机上正常完成。
+【根因链（把修订十的「RPC 服务器不可用 + 出图时间异常」也一并解释了）】
+  1. 出图前要把布局「着色打印」(组码 76) 置 0（v4.16 的防"发浅"优化），Layout 无对应 COM
+     属性，只能走 LISP：落盘 dwg2pdf_shade0.lsp → SendCommand("(load …)")。
+  2. SECURELOAD=1（AutoCAD 出厂默认）时该目录不受信任 → 弹「安全加载」对话框。
+     对话框停在 acad 主线程上，后续命令与 PlotToFile 全部排队等它（无人值守时等于卡死）。
+  3. 等不到 → COM 调用超时 → 杀掉自启实例 → 该实例的连接变 0x800706BA「RPC 服务器不可用」，
+     后续图纸继续在死实例上撞 → 单张/整批时间异常。
+  4. accore 通道（图框识别、合并出图）也在 (load) 外部 lsp，被拒是**静默**的，只会在失败后
+     回退内联 —— 第一轮必然白跑，批量时间翻倍。
+【改动】
+  · LispSafety.cs（新增）：只读读取 HKCU\Software\Autodesk\AutoCAD\R*\ACAD-*\Profiles\
+    *\Variables 的 SECURELOAD 与 TRUSTEDPATHS，判定"这个目录能不能 (load)"。
+    口径宁严不宽：目录含非 ASCII → 内联；读不到任何配置 → 按出厂默认 SECURELOAD=1 处理；
+    所有 profile 都满足「SECURELOAD=0 或目录在 TRUSTEDPATHS 内（含子目录、%VAR% 展开、
+    大小写不敏感）」才允许 load。**绝不写注册表、不改用户的 SECURELOAD/TRUSTEDPATHS。**
+  · CadConverter.cs（COM 通道）：着色打印改为**逐条内联 SendCommand**（8 条表达式，每条 <200
+    字符，避开 SendCommand 长行静默截断），不再落盘、不再 (load)。标记目录改为逐候选探测可写
+    （C:\Temp\dwgtopdf_com → C:\Temp\DwgToPdf_com → %LOCALAPPDATA%\DwgToPdf\com →
+    %TEMP%\DwgToPdf_com；普通用户常对 C:\ 根目录无写权限）。标记文件只用于回读结果。
+  · FrameExtractor.cs（识别通道）：写 .scr 前先问 LispSafety；不可信/非 ASCII → 直接内联，
+    不再"先 load 失败一轮再回退"（省掉每批第一轮的浪费）。
+  · ConverterEngine.cs / ConverterEngine.Plot.cs（单会话）：**SECURELOAD 实测反证了"内联合并脚本"
+    这条路不通** —— 45,778 字节内联脚本让 accoreconsole 卡在未闭合表达式的续行等待上，
+    145 秒/张、日志只解析到脚本 ~11%。故改为：目录不可信时**不启用合并会话**，回落两段式
+    （识别内联 32KB 已验证 6 秒/张 + 出图脚本纯命令不含 LISP）。阶段1 的 mergedSession 与
+    出图阶段的 mergedPlot 必须同一口径，否则阶段1 不识别 → 出图报"无图框数据" → 回退 COM（极慢）。
+  · EnvironmentSelfCheck.cs / ConverterEngine.cs：自检报告与运行日志输出 SECURELOAD 判定结果，
+    现场排障直接看得到"load 还是内联"，不用再猜。
+  · AppSettings.cs（插播需求，用户 19:53 提出）：单张转换超时默认 15 → **30 秒**；
+    SettingsRevision 4 → 5，只把"仍是旧默认 15"的迁移成 30，用户手动设过 20/40/0 的一律保留。
+【验证】主工程 / SelfTest 编译 0 警告 0 错误；226 条断言全 PASS、0 FAIL（新增 17 条 v4.19 r11）。
+  · 本机原 SECURELOAD=0（这也是以前从没测到这条路径的原因；TRUSTEDPATHS 是自定义的）。
+  · 临时把本机改成 SECURELOAD=1（已备份、测完恢复 0）实机复核：
+    - COM 通道着色打印内联：2.0 秒成功读回 0（旧实现会卡在对话框/10 秒超时）；
+    - 未命中缓存整批 12 张：27.0 秒、0 失败、0 次"回退 COM"；
+    - 2 张基线：12.0 秒（识别 3.1 秒走内联、出图 5.6 秒）；
+    - 恢复 SECURELOAD=0 后：226 条断言仍全 PASS，12 张 25.2 秒 0 失败（load 路径未退化）。
+  · 代价量化：内联比 load 每张多约 0.43 秒（23.7 秒 vs 22.0 秒 / 12 张），换"永不弹框"。
+  · 反例留档：合并会话内联 45,778B → 145 秒/张（见上），故该方案被实测否定。
+【交付】exe 271,872 B / md5 6d590ac874775a62580b2f02cb1ce76f（与 源码工程\bin\Release\net48 一致）；
+  plotdirect.lsp 未变（md5 cac872d5229d1e67a35c24ecb850dbe6），必须与 exe 同目录分发。
+【文档】说明.txt 第二十二节、运行说明.txt 第二十四节、目录结构说明（新增 LispSafety.cs 与指纹）。
+----------------------------------------------------------------
+二十一、v4.19 修订十二（2026-12-07）— 脚本加载方式进设置 + 日志改结果型表述
+----------------------------------------------------------------
+【背景】用户两条要求：
+  1. 「把这两种模式也放到设置当中」—— 指脚本加载的 **load 模式** 与 **内联模式**
+     （SECURELOAD=1 时自动采用的那套）。此前两种模式只能按系统安全设置自动判断，
+     或靠环境变量 DWGTOPDF_LISP_INLINE / DWGTOPDF_LISP_LOAD 切换，设置窗口没有入口。
+  2. 「日志中不要显示出图加会话在同一进程这样的话，显得不正经」—— 指
+     「单会话出图（识别+出图同一会话）」「每张少一次 accore 冷启」「已并入出图会话」
+     这类实现术语出现在用户可见日志里。
+【改动 · 加载方式进设置】
+  · AppSettings.cs：新增 LispLoadMode（0=自动 / 1=加载文件 / 2=内联执行，默认 0）+
+    常量 LispLoadAuto/LispLoadFile/LispLoadInline + LispLoadModeName()。
+    旧配置没有该字段 → 反序列化即 0（自动），行为与升级前完全一致，**无需迁移**
+    （SettingsRevision 保持 5，不新增迁移档，避免把用户手改的值误覆盖）。
+  · PrintOptions.cs：新增 LispLoadMode（由 AppSettings 注入；自测里 new PrintOptions 不受影响）。
+  · MainForm.cs：组装 PrintOptions 时传 settings.LispLoadMode（与其它设置项同一路径）。
+  · ConverterEngine.RunCore：每轮开头 LispSafety.SetMode(print.LispLoadMode)。
+  · LispSafety.cs：新增 Mode / SetMode / 三个常量；CanLoadFrom 的判定顺序改为
+    「排障钩子 → 设置项 → 自动判定」：
+      - 设置=内联执行：一律不加载文件；
+      - 设置=加载文件：ASCII 目录强制 (load)；**目录含非 ASCII 仍内联**（(load) 在中文路径
+        本就不稳，属物理约束，硬走只会失败）；
+      - 设置=自动：沿用原判定（SECURELOAD=0 或目录在 TRUSTEDPATHS 内才允许 load）。
+    Describe() 改为中性表述（自动 / 加载文件 / 内联执行）；原 SECURELOAD/信任路径细节
+    移到 DescribeDetail()，只进诊断日志。
+  · SettingsForm.cs：出图样式页新增第 7 行「脚本加载」三档（自动 / 加载文件 / 内联执行），
+    带说明气泡；LoadToUI / OnOk 双向读写，缺字段或坏值一律落「自动」；
+    「恢复默认值」沿用 new AppSettings()，即回到自动。
+【改动 · 日志口径（用户可见：界面日志 + 运行日志\DwgToPdf_后台日志_*.txt）】
+  · DetailLog.cs（新增）：诊断日志 运行日志\DwgToPdf_诊断_YYYYMMDD.txt，只追加、不镜像界面；
+    exe 目录不可写时回落系统临时目录（与 BgLogger 同规则）。
+  · 移入诊断日志（用户日志不再出现）：[LISP] 策略摘要与临时目录判定、
+    「阶段1：单会话出图已开启 —— N 张…（每张少一次 accore 冷启）」。
+  · 改写为结果型：
+      阶段1 完成: 无需单独识别（N 张缓存命中，其余在出图会话内识别）
+        → 阶段1 完成: 缓存命中 N 张
+      进度备注「图框识别并入出图会话（单会话出图）」→「图框缓存命中，跳过识别」
+      阶段2 页面设置: 已并入出图会话，无需预处理 → 阶段2 页面设置: 无需预处理
+      [信息] xxx —— 单会话出图（识别+出图同一会话）→ [信息] xxx —— 已出图（x.x 秒）
+      [提示] 单会话选纸(A)与 C# 选纸(B)不一致，已按 C# 结果写入记录（PDF 由会话内 LISP…）
+        → [提示] 选纸判定不一致（记录按 B，出图按 A）
+      [信息] 图框缓存：单会话新增 N 条（全局缓存 <路径>）→ [信息] 图框记录：新增 N 条
+  · 自检报告：「安全加载(SECURELOAD): …」→「脚本加载方式: 自动/加载文件/内联执行」。
+【验证】
+  · 主工程 / SelfTest 编译 0 警告 0 错误；**235 条断言全 PASS、0 FAIL**（新增 9 条 v4.19 r12）。
+  · 设置值实跑（自测用 DWGTOPDF_LISP_MODE 注入，与 MainForm 注入同一字段）：
+      - 内联（=2）：2 张 12.0 秒、0 失败；识别脚本 32,075 B、(load)=0；
+        用户日志中「会话/冷启/并入/load/SECURELOAD」命中 0 处。
+      - 加载（=1，本机 SECURELOAD=0）：2 张 11.3 秒、0 失败；识别脚本 235 B、(load)=1。
+      - 诊断日志两条：加载方式=内联执行/加载文件；临时目录判定: 内联/加载文件（含路径）。
+  · 收尾无残留 acad / accore 进程。
+  · 界面核对（新增 --ui-shot 截图探针）：出图样式页 7 行完整显示，末行「脚本加载」三档
+    未被压扁/截断；设置值 0/1/2 分别回填「自动 / 加载文件 / 内联执行」，顺序与存储值一致。
+【交付】exe 273,920 B / md5 d0198c70936d8921a411646748ee181d（与 源码工程\bin\Release\net48 一致）；
+  plotdirect.lsp 未变（md5 cac872d5229d1e67a35c24ecb850dbe6），必须与 exe 同目录分发。
+【文档】说明.txt 第二十三节、运行说明.txt 第二十五节、目录结构说明（十六 + 指纹/断言数）。
